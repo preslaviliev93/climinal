@@ -6,6 +6,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-12
+
 ### Added
 - Project scaffold: eframe window with the lightweight glow renderer, optimised release profile (T0.1).
 - Daily rolling log files (7 kept) in the config dir, plus a `crash.log` written on panic (T0.2).
