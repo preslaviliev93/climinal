@@ -775,8 +775,10 @@ mod tests {
     fn interactive_input_resize_and_title() {
         let cmd = ShellCommand::new("cmd.exe").arg("/k").arg("title my-shell");
         let mut s = Session::spawn_local(&cmd, "cmd", opts()).unwrap();
+        // An elevated cmd.exe (as on CI machines) shows "Administrator:  my-shell".
         assert!(
-            wait_until(&mut s, |s| s.title() == "my-shell"),
+            wait_until(&mut s, |s| s.title() == "my-shell"
+                || s.title() == "Administrator:  my-shell"),
             "title {:?}",
             s.title()
         );
