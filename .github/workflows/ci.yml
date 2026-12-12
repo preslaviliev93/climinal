@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The toolchain the project is developed and released with; bump it on purpose.
+  RUST_TOOLCHAIN: "1.100.1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: fmt, clippy, tests, build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust ${{ env.RUST_TOOLCHAIN }}
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+
+      # busybox-w32 and Windows Terminal's ConPTY are pinned by SHA256 in fetch-tools.ps1,
+      # so the script's hash is a safe cache key.
+      - name: Cache third-party tools
+        uses: actions/cache@v4
+        with:
+          path: tools
+          key: tools-${{ hashFiles('scripts/fetch-tools.ps1') }}
+
+      - name: Fetch third-party tools
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-tools.ps1
+
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+
+      - name: cargo clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: cargo test
+        run: cargo test --locked
+
+      - name: cargo build
+        run: cargo build --locked

@@ -9,6 +9,8 @@
 Local shells, SSH, Telnet, split panes, saved connections and a remote file panel in one small,
 fast app with a Liquid Glass look.
 
+[![CI](https://github.com/preslaviliev93/climinal/actions/workflows/ci.yml/badge.svg)](https://github.com/preslaviliev93/climinal/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/preslaviliev93/climinal?include_prereleases&color=2a7bff&label=release)](https://github.com/preslaviliev93/climinal/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2a7bff)](LICENSE)
 ![Platform: Windows 10/11 x64](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-1650d8)
 ![Written in Rust](https://img.shields.io/badge/written%20in-Rust-00b3a8)
@@ -108,14 +110,14 @@ into one window, and leaves the rest out.
 ## Install
 
 climinal runs on 64-bit Windows 10 (version 1809 or newer) and Windows 11. Download one of these
-from the [Releases](https://github.com/preslaviliev/climinal/releases) page:
+from the [Releases](https://github.com/preslaviliev93/climinal/releases) page:
 
 | Download | Best for |
 |---|---|
 | `climinal-X.Y.Z-setup.exe` | Most people. Installs for your user without administrator rights, adds a Start Menu entry and, if you want, a desktop shortcut and "Open climinal here". Newer versions upgrade in place. |
 | `climinal-X.Y.Z-portable.zip` | USB sticks and locked-down PCs. Unzip anywhere and run; all settings stay in a `data` folder beside the exe. |
 
-Each download has a `.sha256` file next to it. Check it with
+Each release lists the SHA256 of every download in `SHA256SUMS.txt`. Compare it with the output of
 `Get-FileHash climinal-X.Y.Z-setup.exe` in PowerShell.
 
 **SmartScreen.** Until releases are code-signed and have built up a download reputation, Windows
@@ -193,7 +195,7 @@ You need Windows 10 or 11 (x64), [Rust](https://rustup.rs) stable with the MSVC 
 the Visual Studio Build Tools ("Desktop development with C++").
 
 ```powershell
-git clone https://github.com/preslaviliev/climinal.git
+git clone https://github.com/preslaviliev93/climinal.git
 cd climinal
 powershell -ExecutionPolicy Bypass -File scripts\fetch-tools.ps1   # pinned, SHA256-checked busybox
 cargo run --release
@@ -224,11 +226,11 @@ Building the installer needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6
 ## Project status
 
 climinal is under active development towards 1.0. The features above are implemented and in daily
-use; the remaining work is the release pipeline and a period of real-world testing. Planned after
+use; what remains before 1.0 is a period of real-world testing. Planned after
 1.0: SSH port forwarding and jump hosts, serial connections, session logging, snippets and an
 update check. See the [changelog](CHANGELOG.md) for what has landed so far.
 
-Bug reports and ideas are welcome in [Issues](https://github.com/preslaviliev/climinal/issues).
+Bug reports and ideas are welcome in [Issues](https://github.com/preslaviliev93/climinal/issues).
 
 ## License
 

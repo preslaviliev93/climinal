@@ -1,0 +1,119 @@
+name: Release
+
+# Push a tag vX.Y.Z (scripts/bump-version.ps1 creates the commit and the tag) to build the
+# installer and the portable zip and publish them as a GitHub Release. A tag with a pre-release
+# part (v1.2.0-beta.1) becomes a pre-release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RUST_TOOLCHAIN: "1.100.1"
+  CARGO_TERM_COLOR: always
+  # Inno Setup builds setup.exe; pinned to the release the installer script was written for.
+  INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe
+  INNO_SHA256: 9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the tag against Cargo.toml
+        id: version
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($env:TAG -ne "v$version") {
+            "::error title=Tag does not match Cargo.toml::The tag is $($env:TAG) but Cargo.toml has version $version, so this tag must be v$version. Nothing was built or published. Create releases with scripts/bump-version.ps1, which sets the version and tags the same commit, then push that tag."
+            exit 1
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$(if ($version.Contains('-')) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
+          "Releasing climinal $version"
+
+      - name: Extract the release notes from CHANGELOG.md
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $text = [IO.File]::ReadAllText('CHANGELOG.md').Replace("`r`n", "`n")
+          $m = [regex]::Match($text, '(?ms)^## \[' + [regex]::Escape($env:VERSION) + '\][^\n]*\n(.*?)(?=^## \[|\z)')
+          if (-not $m.Success -or -not $m.Groups[1].Value.Trim()) {
+            "::error title=No release notes::CHANGELOG.md has no '## [$($env:VERSION)]' section with content. scripts/bump-version.ps1 turns the Unreleased section into it."
+            exit 1
+          }
+          New-Item -ItemType Directory -Force target | Out-Null
+          [IO.File]::WriteAllText("$PWD\target\release-notes.md", $m.Groups[1].Value.Trim() + "`n")
+
+      - name: Install Rust ${{ env.RUST_TOOLCHAIN }}
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - name: Fetch third-party tools
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-tools.ps1
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          Invoke-WebRequest -Uri $env:INNO_URL -OutFile $installer -UseBasicParsing
+          $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
+          if ($hash -ne $env:INNO_SHA256) { "::error::Inno Setup installer SHA256 mismatch: $hash"; exit 1 }
+          $dir = Join-Path $env:RUNNER_TEMP 'innosetup'
+          $p = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=$dir"
+          if ($p.ExitCode -ne 0) { "::error::Inno Setup install failed ($($p.ExitCode))"; exit 1 }
+          $iscc = Join-Path $dir 'ISCC.exe'
+          if (-not (Test-Path $iscc)) { "::error::$iscc is missing"; exit 1 }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Build the installer and the portable zip
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Write SHA256SUMS.txt
+        id: files
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          Set-Location target/package
+          $busybox = (Get-Content ../../tools/busybox.version -Raw).Trim()
+          $files = @("climinal-$($env:VERSION)-setup.exe", "climinal-$($env:VERSION)-portable.zip", "busybox-w32-$busybox.tgz")
+          foreach ($f in $files) { if (-not (Test-Path $f)) { "::error::$f was not built"; exit 1 } }
+          $lines = foreach ($f in $files) { "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 $f).Hash.ToLowerInvariant(), $f }
+          [IO.File]::WriteAllText("$PWD\SHA256SUMS.txt", ($lines -join "`n") + "`n")
+          Get-Content SHA256SUMS.txt
+          "list=$(($files + 'SHA256SUMS.txt') -join ' ')" >> $env:GITHUB_OUTPUT
+
+      - name: Publish the GitHub Release
+        shell: pwsh
+        working-directory: target/package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          FILES: ${{ steps.files.outputs.list }}
+        run: |
+          $ghArgs = @('release', 'create', $env:TAG) + $env:FILES.Split(' ') + @(
+            '--verify-tag', '--title', "climinal $($env:VERSION)", '--notes-file', '../release-notes.md')
+          if ($env:PRERELEASE -eq 'true') { $ghArgs += '--prerelease' }
+          gh @ghArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
