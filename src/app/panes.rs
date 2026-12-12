@@ -169,6 +169,22 @@ impl App {
         self.multi_exec.forget(pane);
     }
 
+    /// Whether a dialog is over the panes: they leave the keyboard (and Enter, R) to it then.
+    /// The dialogs are drawn before the panes, so the ones that can open in the same frame as
+    /// a pane wants the keyboard (the vault prompt while restored panes wait for it) are named;
+    /// egui reports any other modal from the frame after it opens.
+    fn dialog_open(&self, ctx: &egui::Context) -> bool {
+        self.close_request.is_some()
+            || !self.questions.is_empty()
+            || self.vault_dialog.is_some()
+            || self.bookmark_editor.is_some()
+            || self.import.is_some()
+            || self.key_manager.is_some()
+            || self.multi_paste.is_some()
+            || self.icon_dialog.is_some()
+            || ctx.memory(|m| m.top_modal_layer().is_some())
+    }
+
     /// Keeps the keyboard and the active tab's focused pane in step: a click into a pane
     /// focuses it, and a pane focused by the app (split, shortcut, tab switch) gets the keyboard.
     fn sync_pane_focus(&mut self, ctx: &egui::Context, dialog_open: bool) {
@@ -201,7 +217,7 @@ impl App {
     pub(super) fn draw_panes(&mut self, ui: &mut egui::Ui, rect: Rect, theme: &Theme) {
         let ctx = ui.ctx().clone();
         let window_focused = ctx.input(|i| i.focused);
-        let dialog_open = self.close_request.is_some() || !self.questions.is_empty();
+        let dialog_open = self.dialog_open(&ctx);
         self.sync_pane_focus(&ctx, dialog_open);
         let dragged = sidebar::dragged_bookmark(&ctx);
         let (pointer, released) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.any_released()));

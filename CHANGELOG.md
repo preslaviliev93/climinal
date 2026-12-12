@@ -6,6 +6,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- The master password prompt that opens at start-up for restored SSH/Telnet tabs now has the keyboard: the restored panes took it, so the password typed went nowhere until the field was clicked (T5.5).
+
 ## [0.1.0] - 2026-12-12
 
 ### Added
