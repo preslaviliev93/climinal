@@ -10,7 +10,7 @@ Local shells, SSH, Telnet, split panes, saved connections and a remote file pane
 fast app with a Liquid Glass look.
 
 [![CI](https://github.com/preslaviliev93/climinal/actions/workflows/ci.yml/badge.svg)](https://github.com/preslaviliev93/climinal/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/preslaviliev93/climinal?include_prereleases&color=2a7bff&label=release)](https://github.com/preslaviliev93/climinal/releases)
+[![Latest release](https://img.shields.io/github/v/release/preslaviliev93/climinal?color=2a7bff&label=release)](https://github.com/preslaviliev93/climinal/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2a7bff)](LICENSE)
 ![Platform: Windows 10/11 x64](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-1650d8)
 ![Written in Rust](https://img.shields.io/badge/written%20in-Rust-00b3a8)
