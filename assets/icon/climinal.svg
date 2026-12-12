@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- climinal app icon (master). Liquid Glass style: tinted base, frosted glass plate, specular rim, prompt. -->
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2a7bff"/>
+      <stop offset="0.55" stop-color="#1650d8"/>
+      <stop offset="1" stop-color="#00b3a8"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.28" cy="0.18" r="0.9">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/>
+      <stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Base tile -->
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#base)"/>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#glow)"/>
+
+  <!-- Frosted glass plate -->
+  <rect x="36" y="44" width="184" height="168" rx="30" fill="url(#plate)"/>
+  <rect x="36.75" y="44.75" width="182.5" height="166.5" rx="29.25" fill="none" stroke="url(#rim)" stroke-width="1.5"/>
+  <!-- Specular sheen on the plate's upper half -->
+  <path d="M66 46 H190 A28 28 0 0 1 218 74 V96 C170 84 110 84 38 100 V74 A28 28 0 0 1 66 46 Z" fill="url(#gloss)"/>
+
+  <!-- Prompt: > _ -->
+  <path d="M78 102 L112 128 L78 154" fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="124" y="146" width="56" height="15" rx="7.5" fill="#ffffff"/>
+
+  <!-- Outer rim light -->
+  <rect x="8.75" y="8.75" width="238.5" height="238.5" rx="55.25" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1.5"/>
+</svg>

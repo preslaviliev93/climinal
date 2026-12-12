@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <!-- Simplified icon for 16-24 px: no glass plate (it turns to mush), bolder prompt, pixel-aligned. -->
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2a7bff"/>
+      <stop offset="0.55" stop-color="#1650d8"/>
+      <stop offset="1" stop-color="#00b3a8"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="30" height="30" rx="7" fill="url(#base)"/>
+  <rect x="1.5" y="1.5" width="29" height="29" rx="6.5" fill="none" stroke="#ffffff" stroke-opacity="0.45"/>
+  <path d="M8 10 L14 15.5 L8 21" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="16" y="19.5" width="9" height="3" rx="1.5" fill="#ffffff"/>
+</svg>

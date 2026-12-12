@@ -1,0 +1,35 @@
+# Build output
+/target
+*.pdb
+
+# Portable-mode data from running a build in place
+/data
+climinal.portable
+
+# Local-only: project notes, plans, the progress page and AI assistant files (not published)
+/docs/
+/docs/progress.html
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+.claude/
+
+# Secrets and personal data: never commit
+.env
+.env.*
+*.pfx
+*.p12
+*.snk
+vault.bin
+vault.bin.bak
+known_hosts
+known_hosts.old
+id_rsa
+id_ecdsa
+id_ed25519
+*.log
+
+# Third-party tools are downloaded by scripts/fetch-tools.ps1, never committed
+/tools/*
+!/tools/README.md
+!/tools/climinal-profile.sh

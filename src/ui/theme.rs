@@ -1,0 +1,502 @@
+//! Theme tokens. All UI colours, radii, opacities and shadows come from a [`Theme`]; UI code never
+//! hard-codes colours. Built-in presets plus user themes from `<config>/themes/*.toml`.
+
+use std::path::Path;
+
+use eframe::egui::{self, Color32, CornerRadius, Shadow, Stroke, Visuals};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+/// A colour stored as `#RRGGBB` or `#RRGGBBAA` in theme files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hex(pub Color32);
+
+impl Hex {
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self(Color32::from_rgb(r, g, b))
+    }
+    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self(Color32::from_rgba_premultiplied(
+            premul(r, a),
+            premul(g, a),
+            premul(b, a),
+            a,
+        ))
+    }
+    pub fn color(self) -> Color32 {
+        self.0
+    }
+}
+
+const fn premul(c: u8, a: u8) -> u8 {
+    ((c as u16 * a as u16 + 127) / 255) as u8
+}
+
+impl Serialize for Hex {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let [r, g, b, a] = self.0.to_srgba_unmultiplied();
+        let text = if a == 255 {
+            format!("#{r:02x}{g:02x}{b:02x}")
+        } else {
+            format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+        };
+        s.serialize_str(&text)
+    }
+}
+
+impl<'de> Deserialize<'de> for Hex {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(d)?;
+        parse_hex(&text).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "invalid colour {text:?}, expected #RRGGBB or #RRGGBBAA"
+            ))
+        })
+    }
+}
+
+pub fn parse_hex(text: &str) -> Option<Hex> {
+    let h = text.strip_prefix('#')?;
+    let byte = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok();
+    match h.len() {
+        6 => Some(Hex::rgb(byte(0)?, byte(2)?, byte(4)?)),
+        8 => Some(Hex::rgba(byte(0)?, byte(2)?, byte(4)?, byte(6)?)),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Theme {
+    pub name: String,
+    pub dark: bool,
+    /// Designed to sit on the OS glass backdrop. Without a backdrop it falls back to a solid twin.
+    pub glass: bool,
+
+    /// Window background when there is no glass.
+    pub window_bg: Hex,
+    /// Tint painted over the OS glass so text stays readable on any wallpaper.
+    pub glass_tint: Hex,
+
+    pub panel_fill: Hex,
+    pub panel_rim: Hex,
+    /// The light "specular" edge along the top of glass panels.
+    pub panel_highlight: Hex,
+    pub panel_shadow: Hex,
+    /// Dialogs and popups float over content, so they need more opacity than panels.
+    pub dialog_fill: Hex,
+
+    pub widget_fill: Hex,
+    pub widget_hover: Hex,
+    pub widget_active: Hex,
+    pub widget_rim: Hex,
+
+    pub text: Hex,
+    pub text_dim: Hex,
+    pub text_faint: Hex,
+
+    pub accent: Hex,
+    pub success: Hex,
+    pub warning: Hex,
+    pub danger: Hex,
+
+    pub terminal_bg: Hex,
+    pub terminal_fg: Hex,
+    /// 0.0 = fully see-through, 1.0 = opaque. Applied on top of `terminal_bg`'s own alpha.
+    pub terminal_bg_opacity: f32,
+
+    pub radius_panel: u8,
+    pub radius_widget: u8,
+    pub shadow_blur: u8,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Theme::glass_dark()
+    }
+}
+
+impl Theme {
+    pub fn glass_dark() -> Self {
+        Self {
+            name: "glass-dark".into(),
+            dark: true,
+            glass: true,
+            window_bg: Hex::rgb(14, 18, 28),
+            glass_tint: Hex::rgba(8, 12, 22, 90),
+            panel_fill: Hex::rgba(255, 255, 255, 14),
+            panel_rim: Hex::rgba(255, 255, 255, 30),
+            panel_highlight: Hex::rgba(255, 255, 255, 70),
+            panel_shadow: Hex::rgba(0, 0, 0, 70),
+            dialog_fill: Hex::rgba(22, 27, 40, 235),
+            widget_fill: Hex::rgba(255, 255, 255, 16),
+            widget_hover: Hex::rgba(255, 255, 255, 30),
+            widget_active: Hex::rgba(255, 255, 255, 46),
+            widget_rim: Hex::rgba(255, 255, 255, 34),
+            text: Hex::rgb(232, 238, 252),
+            text_dim: Hex::rgb(154, 167, 194),
+            text_faint: Hex::rgb(102, 114, 140),
+            accent: Hex::rgb(94, 200, 255),
+            success: Hex::rgb(79, 224, 165),
+            warning: Hex::rgb(255, 201, 94),
+            danger: Hex::rgb(255, 107, 107),
+            terminal_bg: Hex::rgb(10, 12, 18),
+            terminal_fg: Hex::rgb(222, 228, 240),
+            terminal_bg_opacity: 0.80,
+            radius_panel: 12,
+            radius_widget: 8,
+            shadow_blur: 18,
+        }
+    }
+
+    pub fn glass_light() -> Self {
+        Self {
+            name: "glass-light".into(),
+            dark: false,
+            glass: true,
+            window_bg: Hex::rgb(238, 242, 248),
+            glass_tint: Hex::rgba(250, 252, 255, 110),
+            panel_fill: Hex::rgba(255, 255, 255, 110),
+            panel_rim: Hex::rgba(255, 255, 255, 160),
+            panel_highlight: Hex::rgba(255, 255, 255, 230),
+            panel_shadow: Hex::rgba(20, 30, 60, 40),
+            dialog_fill: Hex::rgba(248, 250, 253, 240),
+            widget_fill: Hex::rgba(255, 255, 255, 120),
+            widget_hover: Hex::rgba(255, 255, 255, 180),
+            widget_active: Hex::rgba(220, 230, 245, 220),
+            widget_rim: Hex::rgba(30, 50, 90, 40),
+            text: Hex::rgb(22, 28, 40),
+            text_dim: Hex::rgb(78, 90, 112),
+            text_faint: Hex::rgb(130, 140, 160),
+            accent: Hex::rgb(0, 120, 212),
+            success: Hex::rgb(16, 150, 100),
+            warning: Hex::rgb(196, 128, 0),
+            danger: Hex::rgb(205, 45, 45),
+            terminal_bg: Hex::rgb(252, 253, 255),
+            terminal_fg: Hex::rgb(30, 36, 48),
+            terminal_bg_opacity: 0.85,
+            radius_panel: 12,
+            radius_widget: 8,
+            shadow_blur: 18,
+        }
+    }
+
+    pub fn solid_dark() -> Self {
+        Self {
+            name: "solid-dark".into(),
+            glass: false,
+            panel_fill: Hex::rgb(24, 29, 41),
+            panel_rim: Hex::rgb(40, 47, 63),
+            panel_highlight: Hex::rgb(52, 60, 78),
+            dialog_fill: Hex::rgb(26, 31, 44),
+            widget_fill: Hex::rgb(34, 40, 55),
+            widget_hover: Hex::rgb(44, 52, 70),
+            widget_active: Hex::rgb(56, 66, 88),
+            widget_rim: Hex::rgb(52, 60, 78),
+            terminal_bg_opacity: 1.0,
+            ..Self::glass_dark()
+        }
+    }
+
+    pub fn solid_light() -> Self {
+        Self {
+            name: "solid-light".into(),
+            glass: false,
+            panel_fill: Hex::rgb(250, 251, 253),
+            panel_rim: Hex::rgb(216, 222, 232),
+            panel_highlight: Hex::rgb(255, 255, 255),
+            dialog_fill: Hex::rgb(255, 255, 255),
+            widget_fill: Hex::rgb(240, 243, 248),
+            widget_hover: Hex::rgb(228, 233, 241),
+            widget_active: Hex::rgb(214, 222, 234),
+            widget_rim: Hex::rgb(205, 212, 224),
+            terminal_bg_opacity: 1.0,
+            ..Self::glass_light()
+        }
+    }
+
+    pub fn builtin() -> Vec<Theme> {
+        vec![
+            Self::glass_dark(),
+            Self::glass_light(),
+            Self::solid_dark(),
+            Self::solid_light(),
+        ]
+    }
+
+    /// The theme as the settings adjust it: `glass` scales the glass tint's alpha (1.0 = as
+    /// drawn, 0.0 = clear, at most 2.0) on glass themes; `terminal_opacity` replaces the
+    /// terminal background's opacity where the theme is see-through (solid themes stay opaque).
+    pub fn adjusted(mut self, glass: f32, terminal_opacity: Option<f32>) -> Self {
+        if self.glass {
+            let [r, g, b, a] = self.glass_tint.0.to_srgba_unmultiplied();
+            let a = (f32::from(a) * glass.clamp(0.0, 2.0)).round().min(255.0) as u8;
+            self.glass_tint = Hex::rgba(r, g, b, a);
+            if let Some(o) = terminal_opacity {
+                self.terminal_bg_opacity = o.clamp(0.0, 1.0);
+            }
+        }
+        self
+    }
+
+    /// Terminal background with the opacity setting applied.
+    pub fn terminal_background(&self) -> Color32 {
+        self.terminal_bg
+            .color()
+            .gamma_multiply(self.terminal_bg_opacity.clamp(0.0, 1.0))
+    }
+
+    /// Background for a terminal drawn with a colour scheme whose own background is
+    /// `scheme_bg`, at the theme's opacity. (The `auto` scheme takes the theme's terminal
+    /// colours, so it gives [`Theme::terminal_background`].)
+    pub fn terminal_background_for(&self, scheme_bg: Color32) -> Color32 {
+        scheme_bg
+            .to_opaque()
+            .gamma_multiply(self.terminal_bg_opacity.clamp(0.0, 1.0))
+    }
+
+    pub fn panel_radius(&self) -> CornerRadius {
+        CornerRadius::same(self.radius_panel)
+    }
+
+    pub fn widget_radius(&self) -> CornerRadius {
+        CornerRadius::same(self.radius_widget)
+    }
+
+    pub fn panel_shadow(&self) -> Shadow {
+        Shadow {
+            offset: [0, 6],
+            blur: self.shadow_blur,
+            spread: 0,
+            color: self.panel_shadow.color(),
+        }
+    }
+
+    /// Applies the theme to egui's own widgets (buttons, text edits, menus, windows…).
+    pub fn apply(&self, ctx: &egui::Context) {
+        let mut v = if self.dark {
+            Visuals::dark()
+        } else {
+            Visuals::light()
+        };
+        v.dark_mode = self.dark;
+        v.override_text_color = Some(self.text.color());
+        v.hyperlink_color = self.accent.color();
+        v.selection.bg_fill = self.accent.color().gamma_multiply(0.35);
+        v.selection.stroke = Stroke::new(1.0, self.accent.color());
+        v.panel_fill = self.panel_fill.color();
+        v.window_fill = self.dialog_fill.color();
+        v.window_stroke = Stroke::new(1.0, self.panel_rim.color());
+        v.window_corner_radius = self.panel_radius();
+        v.window_shadow = self.panel_shadow();
+        v.popup_shadow = self.panel_shadow();
+        v.menu_corner_radius = self.widget_radius();
+        v.extreme_bg_color = self.terminal_bg.color();
+        v.faint_bg_color = self.widget_fill.color();
+        v.warn_fg_color = self.warning.color();
+        v.error_fg_color = self.danger.color();
+
+        let w = &mut v.widgets;
+        for (state, fill) in [
+            (&mut w.noninteractive, self.panel_fill),
+            (&mut w.inactive, self.widget_fill),
+            (&mut w.hovered, self.widget_hover),
+            (&mut w.active, self.widget_active),
+            (&mut w.open, self.widget_active),
+        ] {
+            state.bg_fill = fill.color();
+            state.weak_bg_fill = fill.color();
+            state.corner_radius = self.widget_radius();
+            state.bg_stroke = Stroke::new(1.0, self.widget_rim.color());
+            state.fg_stroke = Stroke::new(1.0, self.text.color());
+        }
+        w.noninteractive.bg_stroke = Stroke::new(1.0, self.panel_rim.color());
+        w.noninteractive.fg_stroke = Stroke::new(1.0, self.text_dim.color());
+        w.hovered.bg_stroke = Stroke::new(1.0, self.accent.color().gamma_multiply(0.6));
+
+        // egui keeps a dark and a light style and by default follows Windows' mode; pin it to
+        // ours, or a Windows mode switch would bring back egui's stock look.
+        let mode = if self.dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        };
+        ctx.set_theme(mode);
+        ctx.set_visuals_of(mode, v);
+        // The window's own light/dark mode (which tints the OS glass) is set by the app, which
+        // has the window handle: see `backdrop::set_dark_mode`.
+    }
+}
+
+/// Whether a colour reads as dark (relative luminance below the middle).
+#[cfg(test)]
+fn is_dark(c: Color32) -> bool {
+    let l = 0.2126 * f32::from(c.r()) + 0.7152 * f32::from(c.g()) + 0.0722 * f32::from(c.b());
+    l < 128.0
+}
+
+/// All themes available to the user: built-ins plus `themes/*.toml` from the config dir.
+#[derive(Debug, Clone)]
+pub struct ThemeRegistry {
+    themes: Vec<Theme>,
+}
+
+impl ThemeRegistry {
+    pub fn load(themes_dir: Option<&Path>) -> Self {
+        let mut themes = Theme::builtin();
+        if let Some(dir) = themes_dir
+            && let Ok(entries) = std::fs::read_dir(dir)
+        {
+            for path in entries.flatten().map(|e| e.path()) {
+                if path.extension().is_some_and(|e| e == "toml") {
+                    match load_theme_file(&path) {
+                        Ok(t) => {
+                            themes.retain(|x| x.name != t.name);
+                            themes.push(t);
+                        }
+                        Err(e) => tracing::warn!(path = %path.display(), "invalid theme: {e:#}"),
+                    }
+                }
+            }
+        }
+        Self { themes }
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.themes.iter().map(|t| t.name.as_str())
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Theme> {
+        self.themes.iter().find(|t| t.name == name)
+    }
+
+    /// The theme to actually use: a glass theme without a glass backdrop becomes its solid twin
+    /// (`glass-x` → `solid-x`), or a copy of itself marked non-glass.
+    pub fn resolve(&self, name: &str, have_glass: bool) -> Theme {
+        let theme = self.get(name).cloned().unwrap_or_else(|| {
+            tracing::warn!(name, "unknown theme, using glass-dark");
+            Theme::glass_dark()
+        });
+        if !theme.glass || have_glass {
+            return theme;
+        }
+        if let Some(twin) = name
+            .strip_prefix("glass-")
+            .and_then(|rest| self.get(&format!("solid-{rest}")))
+        {
+            return twin.clone();
+        }
+        Theme {
+            glass: false,
+            terminal_bg_opacity: 1.0,
+            ..theme
+        }
+    }
+}
+
+fn load_theme_file(path: &Path) -> anyhow::Result<Theme> {
+    let text = std::fs::read_to_string(path)?;
+    let mut theme: Theme = toml::from_str(&text)?;
+    if theme.name == Theme::default().name {
+        // No name given: use the file name, so it doesn't replace glass-dark by accident.
+        theme.name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "custom".into());
+    }
+    Ok(theme)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_round_trip() {
+        for t in Theme::builtin() {
+            let text = toml::to_string(&t).unwrap();
+            let back: Theme = toml::from_str(&text).unwrap();
+            assert_eq!(back, t, "{}", t.name);
+        }
+        assert_eq!(parse_hex("#5ec8ff"), Some(Hex::rgb(0x5e, 0xc8, 0xff)));
+        assert_eq!(parse_hex("#ffffff0e"), Some(Hex::rgba(255, 255, 255, 14)));
+        assert_eq!(parse_hex("5ec8ff"), None);
+        assert_eq!(parse_hex("#5ec8f"), None);
+    }
+
+    #[test]
+    fn terminal_background_follows_a_mismatched_scheme() {
+        use crate::terminal::colors::ColorScheme;
+        let dark = ColorScheme::DEFAULT_DARK.background;
+        let light = ColorScheme::DEFAULT_LIGHT.background;
+        for t in Theme::builtin() {
+            // The matching scheme keeps the theme's own (see-through) background...
+            let matching = if t.dark { dark } else { light };
+            assert_eq!(
+                t.terminal_background_for(matching),
+                t.terminal_background(),
+                "{}",
+                t.name
+            );
+            // ...the other one brings its own, at the theme's opacity.
+            let other = if t.dark { light } else { dark };
+            let bg = t.terminal_background_for(other);
+            assert_eq!(is_dark(bg.to_opaque()), !t.dark, "{}", t.name);
+            assert_eq!(bg.a(), t.terminal_background().a(), "{}", t.name);
+        }
+    }
+
+    #[test]
+    fn settings_adjust_the_glass_and_terminal() {
+        let base = Theme::glass_dark();
+        let clear = base.clone().adjusted(0.0, Some(0.4));
+        assert_eq!(clear.glass_tint.0.a(), 0);
+        assert!((clear.terminal_bg_opacity - 0.4).abs() < f32::EPSILON);
+        let dense = base.clone().adjusted(2.0, None);
+        assert_eq!(dense.glass_tint.0.a(), 180);
+        assert_eq!(dense.terminal_bg_opacity, base.terminal_bg_opacity);
+        assert_eq!(base.clone().adjusted(1.0, None), base);
+        // A solid theme is opaque whatever the settings say.
+        let solid = Theme::solid_dark().adjusted(0.0, Some(0.2));
+        assert_eq!(solid, Theme::solid_dark());
+    }
+
+    #[test]
+    fn glass_falls_back_to_solid_twin() {
+        let reg = ThemeRegistry::load(None);
+        assert_eq!(reg.resolve("glass-dark", true).name, "glass-dark");
+        assert_eq!(reg.resolve("glass-dark", false).name, "solid-dark");
+        assert_eq!(reg.resolve("glass-light", false).name, "solid-light");
+        assert_eq!(reg.resolve("solid-light", true).name, "solid-light");
+        assert_eq!(reg.resolve("nope", true).name, "glass-dark");
+    }
+
+    #[test]
+    fn custom_theme_files_load_and_partial_fields_default() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("ocean.toml"),
+            "accent = \"#00ffaa\"\nglass = false\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("broken.toml"), "accent = \"not a colour\"").unwrap();
+        let reg = ThemeRegistry::load(Some(dir.path()));
+        let ocean = reg.get("ocean").expect("custom theme loaded");
+        assert_eq!(ocean.accent, Hex::rgb(0, 255, 170));
+        assert_eq!(ocean.text, Theme::glass_dark().text);
+        assert!(reg.get("broken").is_none());
+        assert_eq!(reg.names().count(), 5);
+    }
+
+    #[test]
+    fn switching_theme_restyles_egui_at_runtime() {
+        let ctx = egui::Context::default();
+        Theme::glass_dark().apply(&ctx);
+        assert!(ctx.global_style().visuals.dark_mode);
+        let light = Theme::solid_light();
+        light.apply(&ctx);
+        let v = ctx.global_style().visuals.clone();
+        assert!(!v.dark_mode);
+        assert_eq!(v.panel_fill, light.panel_fill.color());
+        assert_eq!(v.override_text_color, Some(light.text.color()));
+    }
+}

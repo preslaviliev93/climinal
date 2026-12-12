@@ -1,0 +1,4 @@
+# Link the C runtime statically, so climinal.exe and telnet.exe run on a Windows without the
+# Visual C++ Redistributable (a clean Windows 11 doesn't have VCRUNTIME140.dll).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
