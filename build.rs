@@ -31,7 +31,8 @@ fn main() {
 
 /// Copies the downloaded tools (`scripts\\fetch-tools.ps1`) and the Linux shell's startup file
 /// next to the built exe, where the app looks for them (`target\\<profile>\\tools\\`), as the
-/// installer and portable zip will.
+/// installer and portable zip will. Windows Terminal's ConPTY (`conpty.dll`, `OpenConsole.exe`) goes
+/// beside the exe itself: portable-pty loads `conpty.dll` from there when it exists.
 fn copy_tools() {
     use std::path::Path;
     println!("cargo:rerun-if-changed=tools");
@@ -56,9 +57,19 @@ fn copy_tools() {
         println!("cargo:warning=could not find the target folder to copy tools into");
         return;
     };
-    let dest_dir = profile_dir.join("tools");
-    for name in ["busybox.exe", "climinal-profile.sh"] {
+    let tools_dir = profile_dir.join("tools");
+    let files = [
+        ("busybox.exe", &tools_dir),
+        ("climinal-profile.sh", &tools_dir),
+        ("conpty.dll", &profile_dir),
+        ("OpenConsole.exe", &profile_dir),
+    ];
+    for (name, dest_dir) in files {
         let (src, dest) = (tools.join(name), dest_dir.join(name));
+        if !src.is_file() {
+            println!("cargo:warning=tools\\{name} is missing; run scripts\\fetch-tools.ps1");
+            continue;
+        }
         let unchanged = match (std::fs::metadata(&src), std::fs::metadata(&dest)) {
             (Ok(a), Ok(b)) => a.len() == b.len() && b.modified().ok() >= a.modified().ok(),
             _ => false,
@@ -66,7 +77,7 @@ fn copy_tools() {
         if unchanged {
             continue;
         }
-        let copied = std::fs::create_dir_all(&dest_dir).and_then(|_| std::fs::copy(&src, &dest));
+        let copied = std::fs::create_dir_all(dest_dir).and_then(|_| std::fs::copy(&src, &dest));
         if let Err(e) = copied {
             println!(
                 "cargo:warning=could not copy {name} to {}: {e}",

@@ -271,7 +271,8 @@ begin
 #endif
 end;
 
-{ Counts the programs running from the install folder (climinal, its busybox shells, telnet),
+{ Counts the programs running from the install folder (climinal, its console hosts and busybox
+  shells, telnet),
   leaving copies elsewhere (a portable one) alone, and with Kill ends them. Asks WMI, in process
   and quickly; 0 when WMI cannot answer (the uninstall then goes on as Inno Setup would). }
 function AppProcesses(Kill: Boolean): Integer;
@@ -286,7 +287,7 @@ begin
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Wmi := Locator.ConnectServer('.', 'root\CIMV2');
     Found := Wmi.ExecQuery('SELECT ExecutablePath FROM Win32_Process WHERE Name = ''climinal.exe''' +
-      ' OR Name = ''busybox.exe'' OR Name = ''telnet.exe''');
+      ' OR Name = ''busybox.exe'' OR Name = ''telnet.exe'' OR Name = ''OpenConsole.exe''');
     for I := 0 to Found.Count - 1 do
       { One at a time: a shell may already have ended with climinal. }
       try

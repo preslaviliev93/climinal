@@ -23,11 +23,13 @@ What's in the folder
 --------------------
 climinal.exe                 the app
 telnet.exe                   the "telnet" command for the Linux shell
+conpty.dll, OpenConsole.exe  Windows Terminal's console host (Microsoft, MIT), used for local shells
 tools\busybox.exe            the Linux shell (busybox-w32): ls, grep, sed, awk, vi and more
 tools\climinal-profile.sh    the Linux shell's start-up file (sets the prompt)
 climinal.portable            the marker that keeps all data in this folder
 LICENSE.txt                  climinal's license (MIT)
 THIRD-PARTY-LICENSES.txt     licenses of the fonts, icons and libraries inside climinal
 tools\BUSYBOX-LICENSE.txt    busybox's license (GNU GPL v2) and where to get its source code
+CONPTY-LICENSE.txt           the console host's license (MIT)
 
 Help and source code: see the project page where you downloaded this zip.

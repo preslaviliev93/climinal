@@ -1,10 +1,12 @@
 param([switch]$SkipBuild, [switch]$ZipOnly)
 # Builds the release, the portable zip and the installer into target\package, the same way CI
 # does (T9.6):
-#   climinal-X.Y.Z-portable.zip (+ .sha256), climinal-X.Y.Z-setup.exe (+ .sha256)
+#   climinal-X.Y.Z-portable.zip (+ .sha256), climinal-X.Y.Z-setup.exe (+ .sha256), and
+#   busybox-w32-<release>.tgz, the Linux shell's source code, published with each release (GPL v2)
 # The zip holds:
 #   climinal-X.Y.Z-portable\
 #     climinal.exe, telnet.exe, climinal.portable, README.txt, LICENSE.txt, THIRD-PARTY-LICENSES.txt
+#     conpty.dll, OpenConsole.exe, CONPTY-LICENSE.txt (Windows Terminal's console host)
 #     tools\busybox.exe, tools\climinal-profile.sh, tools\BUSYBOX-LICENSE.txt
 # The installer (installer\climinal.iss) installs the same files minus the portable marker and
 # README. The version comes from Cargo.toml. Needs tools\busybox.exe (scripts\fetch-tools.ps1)
@@ -24,6 +26,12 @@ if (-not (Test-Path tools\busybox.exe)) { throw "tools\busybox.exe is missing: r
 $busybox = (Get-Content tools\busybox.version -Raw).Trim()
 if ($busybox -notmatch '^FRP-\d+-g([0-9a-f]+)$') { throw "tools\busybox.version holds '$busybox', expected FRP-<n>-g<commit>" }
 $busyboxCommit = $Matches[1]
+$busyboxSource = "tools\busybox-w32-$busybox.tgz"
+if (-not (Test-Path $busyboxSource)) { throw "$busyboxSource is missing: run scripts\fetch-tools.ps1" }
+foreach ($f in 'tools\conpty.dll', 'tools\OpenConsole.exe', 'tools\conpty.version') {
+    if (-not (Test-Path $f)) { throw "$f is missing: run scripts\fetch-tools.ps1" }
+}
+$conptyVersion = (Get-Content tools\conpty.version -Raw).Trim()
 
 if (-not $SkipBuild) {
     & cargo build --release --locked
@@ -53,6 +61,15 @@ function Write-Crlf([string]$path, [string]$text) {
 }
 
 Copy-Item $exe, $telnet $stage
+# Windows Terminal's console host, loaded instead of Windows' own (portable-pty looks for
+# conpty.dll beside the exe). Shipped only with Microsoft's signature intact.
+foreach ($f in 'conpty.dll', 'OpenConsole.exe') {
+    $sig = Get-AuthenticodeSignature (Join-Path 'tools' $f)
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation,') {
+        throw "tools\$f does not carry a valid Microsoft signature ($($sig.Status))"
+    }
+    Copy-Item (Join-Path 'tools' $f) $stage
+}
 
 # Signing, when a certificate is configured. Unsigned builds work, but SmartScreen warns about
 # them until they have a download reputation.
@@ -80,6 +97,7 @@ if ($env:CLIMINAL_SIGN_CERT) {
 Copy-Item tools\busybox.exe, tools\climinal-profile.sh (Join-Path $stage 'tools')
 Write-Crlf (Join-Path $stage 'climinal.portable') "This file keeps climinal's settings, bookmarks, vault and logs in the data folder next to`ncliminal.exe. Delete it to use %APPDATA%\climinal instead.`n"
 Write-Crlf (Join-Path $stage 'LICENSE.txt') ([IO.File]::ReadAllText((Join-Path $repo 'LICENSE')))
+Write-Crlf (Join-Path $stage 'CONPTY-LICENSE.txt') ([IO.File]::ReadAllText((Join-Path $repo 'packaging\CONPTY-LICENSE.txt')).Replace('{CONPTY_VERSION}', $conptyVersion))
 
 $readme = [IO.File]::ReadAllText((Join-Path $repo 'packaging\README.txt')).Replace('{VERSION}', $version).Replace("`r`n", "`n").Split("`n")
 $readme[1] = '=' * $readme[0].Length
@@ -93,7 +111,8 @@ https://frippery.org/busybox/
 BusyBox is free software under the GNU General Public License, version 2, printed below.
 climinal runs it as a separate program and ships it unmodified.
 
-The complete source code of this exact version:
+The complete source code of this exact version is published with every climinal release, as
+busybox-w32-$busybox.tgz next to the downloads, and at:
   https://frippery.org/files/busybox/busybox-w32-$busybox.tgz
   https://github.com/rmyorston/busybox-w32/tree/$busyboxCommit  (git commit $busyboxCommit)
 
@@ -124,6 +143,8 @@ try {
 
 $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
 "$hash  $name.zip" | Set-Content -Encoding ascii (Join-Path $out "$name.zip.sha256")
+# busybox's source, for the release downloads (GPL v2 section 3).
+Copy-Item $busyboxSource $out
 Get-ChildItem -Recurse -File $stage | ForEach-Object { "  {0,10:N0}  {1}" -f $_.Length, $_.FullName.Substring($stage.Length + 1) }
 "{0} ({1:N1} MB)`nSHA256 {2}" -f $zip, ((Get-Item $zip).Length / 1MB), $hash
 if ($ZipOnly) { return }

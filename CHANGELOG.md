@@ -65,6 +65,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `climinal -d/--dir <folder>` starts the shell in that folder (T9.5).
 
 ### Changed
+- Local shells now run through Windows Terminal's console host (`conpty.dll` and `OpenConsole.exe`, Microsoft's MIT-licensed ConPTY package, shipped beside the exe): printing a 50 MB file takes 0.5 s instead of 3.7 s, as fast as Windows Terminal, and the window stays responsive throughout.
+- Releases publish the busybox-w32 source code of the bundled Linux shell (`busybox-w32-<version>.tgz`) next to the downloads.
 - The file panel shortcut moved to Ctrl+Shift+F (Ctrl+Shift+E now splits a pane downwards). A settings file still holding the old default picks up the new one (T6.3).
 - `climinal.exe` and `telnet.exe` no longer need the Visual C++ runtime (it is linked in), so they also start on a Windows without it (T9.4).
 - Smaller download: `climinal.exe` is 13.0 MB instead of 17.7 MB. The release build is optimised for size, except terminal parsing and painting and all cryptography, which stay optimised for speed (T9.3).

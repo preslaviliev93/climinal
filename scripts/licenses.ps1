@@ -148,6 +148,8 @@ Line
 Line "climinal itself is MIT-licensed (LICENSE.txt). It is built from the open-source fonts, icons"
 Line "and Rust crates listed below, under their own licenses. The Linux shell, tools\busybox.exe,"
 Line "is a separate program under the GNU GPL version 2: see tools\BUSYBOX-LICENSE.txt."
+Line "conpty.dll and OpenConsole.exe are Microsoft's Windows Terminal console host, under the MIT"
+Line "license: see CONPTY-LICENSE.txt."
 Line
 Line "The source code of every crate is available from crates.io"
 Line "(https://crates.io/crates/<name>/<version>) and from the repositories listed in part 2. Where a"

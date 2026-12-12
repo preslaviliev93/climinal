@@ -40,6 +40,8 @@ into one window, and leaves the rest out.
 
 - Fast, correct terminal emulation (powered by `alacritty_terminal`): 16, 256 and true colour,
   wide and emoji characters, mouse support for `htop`, `tmux` and `vim`, bracketed paste.
+- Ships the console host from Windows Terminal, so local shells print large output as fast as
+  Windows Terminal does (a 50 MB file in about half a second) while the window stays responsive.
 - Tabs with drag-to-reorder and rename, and split panes in any direction with resizable
   dividers, zoom and keyboard navigation.
 - **MultiExec**: type once into several panes, all tabs, or only the panes you tick.
@@ -214,7 +216,7 @@ Building the installer needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6
 | Area | Crates |
 |---|---|
 | Window and UI | `eframe` / `egui` (OpenGL), `window-vibrancy` |
-| Terminal | `alacritty_terminal`, `portable-pty` (ConPTY) |
+| Terminal | `alacritty_terminal`, `portable-pty`, Windows Terminal's ConPTY host |
 | SSH and SFTP | `russh`, `russh-sftp`, with SCP and Telnet implemented in climinal |
 | Vault | `argon2`, `aes-gcm`, `chacha20poly1305`, Windows DPAPI |
 | Async | `tokio`, on background threads so the UI never waits on the network |
