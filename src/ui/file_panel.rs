@@ -77,6 +77,35 @@ pub enum Status {
     Error(String),
 }
 
+/// What the empty list says instead of nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EmptyHint {
+    /// The folder has no entries at all.
+    Empty,
+    /// Every entry is a hidden (dot) file: how many.
+    OnlyHidden(usize),
+    /// Nothing matches the filter; `hidden` hidden files would.
+    NoMatch { hidden: usize },
+}
+
+impl EmptyHint {
+    fn text(self) -> String {
+        let files = |n: usize| format!("{n} hidden file{}", if n == 1 { "" } else { "s" });
+        match self {
+            Self::Empty => "This folder is empty".to_owned(),
+            Self::OnlyHidden(n) => format!("Only {} here", files(n)),
+            Self::NoMatch { hidden: 0 } => "Nothing matches the filter".to_owned(),
+            Self::NoMatch { hidden: 1 } => "Only 1 hidden file matches the filter".to_owned(),
+            Self::NoMatch { hidden } => format!("Only {} match the filter", files(hidden)),
+        }
+    }
+
+    /// Whether "Show hidden files" would bring something into view.
+    fn can_show_hidden(self) -> bool {
+        matches!(self, Self::OnlyHidden(n) | Self::NoMatch { hidden: n } if n > 0)
+    }
+}
+
 /// An entry with its columns already in words.
 struct Row {
     entry: Entry,
@@ -161,6 +190,33 @@ impl Browser {
     #[cfg(test)]
     pub fn shown(&self) -> impl Iterator<Item = &str> {
         self.view.iter().map(|&i| self.rows[i].entry.name.as_str())
+    }
+
+    /// Why the list shows nothing, once a listing is in (`None` while rows show).
+    fn empty_hint(&self) -> Option<EmptyHint> {
+        if self.status != Status::Ready || !self.view.is_empty() {
+            return None;
+        }
+        if self.rows.is_empty() {
+            return Some(EmptyHint::Empty);
+        }
+        let filter = self.filter.trim().to_lowercase();
+        // Hidden files that would show with "Show hidden files" (and match the filter).
+        let hidden = if self.show_hidden {
+            0
+        } else {
+            self.rows
+                .iter()
+                .map(|r| &r.entry.name)
+                .filter(|n| n.starts_with('.'))
+                .filter(|n| filter.is_empty() || n.to_lowercase().contains(&filter))
+                .count()
+        };
+        Some(if filter.is_empty() {
+            EmptyHint::OnlyHidden(hidden)
+        } else {
+            EmptyHint::NoMatch { hidden }
+        })
     }
 
     fn update_view(&mut self) {
@@ -556,7 +612,7 @@ pub fn show(
         let mut open = None;
         let mut download = None;
         let mut entry_op = None;
-        egui::ScrollArea::vertical()
+        let list = egui::ScrollArea::vertical()
             .id_salt("climinal-file-list")
             .max_height(list_h)
             .auto_shrink([false, false])
@@ -585,6 +641,27 @@ pub fn show(
                     }
                 }
             });
+        if let Some(hint) = browser.empty_hint() {
+            // An empty list that only hides its files looks like an empty folder: say which.
+            let area = Rect::from_center_size(
+                list.inner_rect.center(),
+                Vec2::new(list.inner_rect.width(), 64.0),
+            );
+            // A child that takes no room in the panel's layout (the footer stays put).
+            let mut ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(area)
+                    .layout(egui::Layout::top_down(egui::Align::Center)),
+            );
+            ui.label(egui::RichText::new(hint.text()).color(theme.text_dim.color()));
+            if hint.can_show_hidden() {
+                ui.add_space(6.0);
+                if glass::button(&mut ui, Some(ph::EYE), "Show hidden files", theme).clicked() {
+                    browser.show_hidden = true;
+                    browser.update_view();
+                }
+            }
+        }
         if let Some(name) = open {
             actions.push(PanelAction::Open(join(&browser.path, &name)));
         }
@@ -911,6 +988,43 @@ mod tests {
         assert_eq!(shown(&b), "c.txt");
         b.set_listing("/tmp".into(), vec![entry("x", EntryKind::File, 1, 1)]);
         assert_eq!((shown(&b), b.filter.as_str()), ("x".into(), ""));
+    }
+
+    #[test]
+    fn an_empty_list_says_why() {
+        let mut b = Browser::default();
+        assert_eq!(b.empty_hint(), None, "still loading");
+        b.set_listing("/opt".into(), vec![]);
+        assert_eq!(b.empty_hint(), Some(EmptyHint::Empty));
+        assert_eq!(EmptyHint::Empty.text(), "This folder is empty");
+        // Root's home on many servers: only dot files.
+        b.set_listing(
+            "/root".into(),
+            vec![
+                entry(".bashrc", EntryKind::File, 10, 1),
+                entry(".ssh", EntryKind::Dir, 0, 1),
+            ],
+        );
+        let hint = b.empty_hint().unwrap();
+        assert_eq!(hint, EmptyHint::OnlyHidden(2));
+        assert_eq!(hint.text(), "Only 2 hidden files here");
+        assert!(hint.can_show_hidden());
+        b.filter = "ssh".into();
+        b.update_view();
+        assert_eq!(b.empty_hint(), Some(EmptyHint::NoMatch { hidden: 1 }));
+        assert_eq!(
+            EmptyHint::NoMatch { hidden: 1 }.text(),
+            "Only 1 hidden file matches the filter"
+        );
+        b.filter = "nope".into();
+        b.update_view();
+        let hint = b.empty_hint().unwrap();
+        assert_eq!(hint, EmptyHint::NoMatch { hidden: 0 });
+        assert!(!hint.can_show_hidden());
+        b.filter.clear();
+        b.show_hidden = true;
+        b.update_view();
+        assert_eq!(b.empty_hint(), None, "the files show");
     }
 
     #[test]

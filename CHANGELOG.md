@@ -6,6 +6,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- An empty file panel now says why: "This folder is empty", or "Only 3 hidden files here" with a **Show hidden files** button. A folder holding only dot files (root's home on many servers) used to look empty, with only "0 items (3 hidden or filtered)" in small print (T9.7.1).
+
 ### Fixed
 - The master password prompt that opens at start-up for restored SSH/Telnet tabs now has the keyboard: the restored panes took it, so the password typed went nowhere until the field was clicked (T5.5).
 - Editing a remote file whose type has no app in Windows (no extension, like `motd`, or `.conf`, `.sh`, `.py` on most PCs) opens it in Notepad again. Windows answered with its "How do you want to open this file?" picker and reported success, so the Notepad fallback never ran (T8.7).
