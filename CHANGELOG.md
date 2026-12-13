@@ -6,6 +6,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-13
+
 ### Changed
 - An empty file panel now says why: "This folder is empty", or "Only 3 hidden files here" with a **Show hidden files** button. A folder holding only dot files (root's home on many servers) used to look empty, with only "0 items (3 hidden or filtered)" in small print (T9.7.1).
 
