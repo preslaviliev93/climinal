@@ -157,11 +157,60 @@ pub(super) fn open_in_editor(editor: &str, file: &Path) -> Result<(), String> {
 /// Windows has no app for the file's type (or couldn't start it).
 struct NoApp;
 
+/// The type of `file` as Windows looks it up: `.conf`, or `.` for a name without one.
+fn type_of(file: &Path) -> String {
+    match file.extension() {
+        Some(ext) => format!(".{}", ext.to_string_lossy()),
+        None => ".".to_owned(),
+    }
+}
+
+/// Whether Windows has an app of its own for `file`'s type. An unknown type (`motd`, `.conf`,
+/// `.sh` on most PCs) still "opens": in the "How do you want to open this file?" picker, and
+/// `ShellExecuteW` reports success, so the question has to be asked first.
+#[allow(unsafe_code)]
+fn has_app(file: &Path) -> bool {
+    use windows_sys::Win32::UI::Shell::{
+        ASSOCF_INIT_IGNOREUNKNOWN, ASSOCF_NOTRUNCATE, ASSOCSTR_EXECUTABLE, AssocQueryStringW,
+    };
+    let kind: Vec<u16> = type_of(file).encode_utf16().chain([0]).collect();
+    let verb: Vec<u16> = "open".encode_utf16().chain([0]).collect();
+    let mut exe = vec![0u16; 1024];
+    let mut len = exe.len() as u32;
+    // SAFETY: the inputs are NUL-terminated and outlive the call; `exe` holds `len` characters.
+    let hr = unsafe {
+        AssocQueryStringW(
+            ASSOCF_INIT_IGNOREUNKNOWN | ASSOCF_NOTRUNCATE,
+            ASSOCSTR_EXECUTABLE,
+            kind.as_ptr(),
+            verb.as_ptr(),
+            exe.as_mut_ptr(),
+            &mut len,
+        )
+    };
+    if hr != 0 {
+        return false;
+    }
+    let end = exe.iter().position(|&c| c == 0).unwrap_or(exe.len());
+    !is_picker(&String::from_utf16_lossy(&exe[..end]))
+}
+
+/// Windows' app picker, which some PCs register as the app for unknown types.
+fn is_picker(exe: &str) -> bool {
+    Path::new(exe)
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("OpenWith.exe"))
+}
+
 #[allow(unsafe_code)]
 fn shell_open(file: &Path) -> Result<(), NoApp> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    if !has_app(file) {
+        tracing::info!(kind = %type_of(file), "no app for the file type");
+        return Err(NoApp);
+    }
     let wide: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
     let verb: Vec<u16> = "open".encode_utf16().chain([0]).collect();
     // SAFETY: both strings are NUL-terminated and outlive the call; the rest may be null.
@@ -313,6 +362,17 @@ mod tests {
         );
         assert_eq!(editor_command("   ", file), None);
         assert_eq!(split_command_line(r#"a "" b"#), ["a", "", "b"]);
+    }
+
+    #[test]
+    fn unknown_types_have_no_app_so_they_open_in_notepad() {
+        assert_eq!(type_of(Path::new(r"C:\t\motd")), ".");
+        assert_eq!(type_of(Path::new(r"C:\t\nginx.conf")), ".conf");
+        // Windows would show its app picker for these; Notepad is used instead.
+        assert!(!has_app(Path::new(r"C:\t\motd")));
+        assert!(!has_app(Path::new(r"C:\t\x.climinal-no-such-type")));
+        assert!(is_picker(r"C:\WINDOWS\system32\OpenWith.exe"));
+        assert!(!is_picker(r"C:\Windows\notepad.exe"));
     }
 
     #[test]

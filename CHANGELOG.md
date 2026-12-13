@@ -8,6 +8,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - The master password prompt that opens at start-up for restored SSH/Telnet tabs now has the keyboard: the restored panes took it, so the password typed went nowhere until the field was clicked (T5.5).
+- Editing a remote file whose type has no app in Windows (no extension, like `motd`, or `.conf`, `.sh`, `.py` on most PCs) opens it in Notepad again. Windows answered with its "How do you want to open this file?" picker and reported success, so the Notepad fallback never ran (T8.7).
 
 ## [0.1.0] - 2026-12-12
 
