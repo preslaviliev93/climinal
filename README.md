@@ -250,10 +250,13 @@ are unsigned.
   anyone else arrive as pull requests and are reviewed before they are merged.
 - **Approvers:** [preslaviliev93](https://github.com/preslaviliev93).
 
-**Privacy.** This program will not transfer any information to other networked systems unless
+### Privacy policy
+
+This program will not transfer any information to other networked systems unless
 specifically requested by the user or the person installing or operating it. climinal has no
 telemetry, analytics or update check. It connects only to the hosts you open sessions to, and opens
-links only when you click them.
+links only when you click them. Settings, bookmarks, logs and the encrypted password vault stay on
+your PC (or beside the exe in the portable version).
 
 ## License
 
