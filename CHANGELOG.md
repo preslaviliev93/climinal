@@ -6,6 +6,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- A code signing policy in the README (what is signed, by whom, and a privacy statement), linked from the release notes. It is the first step towards free code signing from SignPath Foundation, so that the setup stops triggering "Windows protected your PC" (T9.7.2).
+
 ## [1.0.0] - 2026-12-13
 
 ### Changed

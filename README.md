@@ -122,7 +122,7 @@ Each release lists the SHA256 of every download in `SHA256SUMS.txt`. Compare it 
 
 **SmartScreen.** Until releases are code-signed and have built up a download reputation, Windows
 may say "Windows protected your PC" when you start the setup. Choose **More info**, then
-**Run anyway**, after checking the file's hash.
+**Run anyway**, after checking the file's hash. See the [code signing policy](#code-signing-policy).
 
 **Scripted installs.** The setup supports unattended use:
 
@@ -225,12 +225,35 @@ Building the installer needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6
 
 ## Project status
 
-climinal is under active development towards 1.0. The features above are implemented and in daily
-use; what remains before 1.0 is a period of real-world testing. Planned after
-1.0: SSH port forwarding and jump hosts, serial connections, session logging, snippets and an
-update check. See the [changelog](CHANGELOG.md) for what has landed so far.
+climinal 1.0 is the first stable release: the features above are implemented and in daily use.
+Planned next: SSH port forwarding and jump hosts, serial connections, session logging, snippets and
+an update check. See the [changelog](CHANGELOG.md) for what each release changed.
 
 Bug reports and ideas are welcome in [Issues](https://github.com/preslaviliev93/climinal/issues).
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+Signing starts once climinal's application to SignPath Foundation is approved; until then releases
+are unsigned.
+
+- **What is signed:** only files built from this repository by the
+  [Release workflow](.github/workflows/release.yml) on GitHub Actions: `climinal.exe`,
+  `telnet.exe`, the setup and its uninstaller. Each release is built from its version tag, and every
+  signing request is approved by hand.
+- **What is not signed by this project:** the bundled third-party programs, shipped as their
+  authors publish them: [busybox-w32](https://frippery.org/busybox/) (GPL-2.0) and Windows
+  Terminal's ConPTY, `OpenConsole.exe` and `conpty.dll` (MIT, published by Microsoft).
+- **Committers and reviewers:** [preslaviliev93](https://github.com/preslaviliev93). Changes from
+  anyone else arrive as pull requests and are reviewed before they are merged.
+- **Approvers:** [preslaviliev93](https://github.com/preslaviliev93).
+
+**Privacy.** This program will not transfer any information to other networked systems unless
+specifically requested by the user or the person installing or operating it. climinal has no
+telemetry, analytics or update check. It connects only to the hosts you open sessions to, and opens
+links only when you click them.
 
 ## License
 

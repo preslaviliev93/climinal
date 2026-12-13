@@ -56,7 +56,8 @@ jobs:
             exit 1
           }
           New-Item -ItemType Directory -Force target | Out-Null
-          [IO.File]::WriteAllText("$PWD\target\release-notes.md", $m.Groups[1].Value.Trim() + "`n")
+          $footer = "`n`n---`n[Code signing policy](https://github.com/${{ github.repository }}#code-signing-policy), checksums in ``SHA256SUMS.txt```n"
+          [IO.File]::WriteAllText("$PWD\target\release-notes.md", $m.Groups[1].Value.Trim() + $footer)
 
       - name: Install Rust ${{ env.RUST_TOOLCHAIN }}
         uses: dtolnay/rust-toolchain@master
