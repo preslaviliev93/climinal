@@ -6,6 +6,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- First stable release. No code changes since 0.1.1; from here on, versions follow SemVer for settings, bookmarks, the vault format and the command line (T9.7).
+
 ## [0.1.1] - 2026-12-13
 
 ### Changed
