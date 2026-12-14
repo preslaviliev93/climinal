@@ -219,14 +219,8 @@ impl App {
         }
     }
 
-    /// The sidebar's header and bookmark tree.
-    pub(super) fn bookmark_sidebar(
-        &mut self,
-        ui: &mut egui::Ui,
-        header: Rect,
-        tree: Rect,
-        theme: &Theme,
-    ) {
+    /// The sidebar: header, the search-or-connect field, the bookmark tree.
+    pub(super) fn bookmark_sidebar(&mut self, ui: &mut egui::Ui, rect: Rect, theme: &Theme) {
         let ctx = ui.ctx().clone();
         let empty = Contents::default();
         let (contents, error) = match &self.bookmarks {
@@ -234,16 +228,43 @@ impl App {
             Some(sync) => (Some(&empty), sync.error()),
             None => (None, None),
         };
+        // A quick-connect failure shows while the field still holds what failed.
+        let quick_error = self
+            .quick_connect_error
+            .as_ref()
+            .filter(|(typed, _)| typed == self.sidebar.query())
+            .map(|(_, e)| e.clone())
+            .or_else(|| self.keys.browse_error.clone());
+        let login = crate::ui::key_picker::label(self.quick_key.as_ref(), &self.keys);
+        let chosen_key = self.quick_key.is_some();
+        let mut picked = crate::ui::key_picker::Picked::default();
+        let (quick_key, keys) = (&mut self.quick_key, &self.keys);
+        let mut menu = |ui: &mut egui::Ui| {
+            let p = crate::ui::key_picker::choices(ui, quick_key, keys, theme);
+            picked.changed |= p.changed;
+            picked.browse |= p.browse;
+        };
         let actions = sidebar::show(
             ui,
-            header,
-            tree,
+            rect,
             &mut self.sidebar,
             contents,
             error,
+            sidebar::QuickConnect {
+                error: quick_error.as_deref(),
+                login: &login,
+                chosen_key,
+                menu: &mut menu,
+            },
             &self.icons,
             theme,
         );
+        if picked.changed {
+            self.quick_connect_error = None;
+        }
+        if picked.browse {
+            self.pick_file(&ctx, super::FilePick::BrowseKey);
+        }
         for action in actions {
             match action {
                 SidebarAction::Connect(id) => {
@@ -268,6 +289,7 @@ impl App {
                     self.open_icon_dialog(super::icons::IconTarget::Folder(path));
                 }
                 SidebarAction::Hide => self.show_sidebar = false,
+                SidebarAction::QuickConnect(typed) => self.quick_connect(&ctx, typed),
             }
         }
     }

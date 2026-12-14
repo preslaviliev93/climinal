@@ -14,6 +14,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The bookmark editor is rebuilt: a header with the bookmark's icon (click it to change it) and `folder · user@host:port`, the type as a segmented control with the Telnet warning beside it, two columns (connection and login on the left, files and session on the right), and "Test connection" bottom left with its result next to it. Switching the type keeps the shared fields and the footer stays in place (T10.2).
 - The settings window shows its pages as a list on the left, and every setting with a switch, a segmented control or a drop-down. Clicking the text of a switch also flips it (T10.2).
 - With the Acrylic or Mica backdrop, dialogs open in their own window with the same see-through glass as the main window, instead of an opaque card inside it. A dialog opened from another one stacks above it (T10.2).
+- The sidebar is redesigned. One field both searches the bookmarks and connects: type part of a name or address to filter, or `user@host[:port]` (or `telnet://host`) and press Enter to connect. The arrow keys pick a match, and the key button in the field chooses how quick connect logs in. Rows are taller, the selected one is raised, folders show their bookmark count, and a line at the bottom counts the bookmarks and folders (T10.5).
 
 ## [1.0.1] - 2026-12-14
 

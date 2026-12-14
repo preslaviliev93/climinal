@@ -16,7 +16,6 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Pos2, Rect, Vec2};
 
-use crate::config::bookmarks::Bookmark;
 use crate::config::{Paths, settings::Settings};
 use crate::keymap::{Action, Keymap};
 use crate::keys::catalog::{KeyCatalog, KeySource};
@@ -34,8 +33,7 @@ use crate::transport::{AuthPrompt, HostKeyDecision, HostKeyPrompt, Prompt};
 use crate::ui::backdrop::{self, Backdrop};
 use crate::ui::dialog::{self, Dialog, Kind, Part};
 use crate::ui::key_manager::KeyManager;
-use crate::ui::key_picker;
-use crate::ui::sidebar::{self, Sidebar};
+use crate::ui::sidebar::Sidebar;
 use crate::ui::tabs::{self, ShellEntry, TabAction, TabView};
 use crate::ui::theme::{Theme, ThemeRegistry};
 use crate::ui::vault_dialog::{self, VaultDialog};
@@ -112,9 +110,9 @@ pub struct App {
     /// Every colour scheme (built in and `schemes/*.toml`).
     schemes: SchemeRegistry,
     keymap: Keymap,
-    /// The quick-connect field (`user@host[:port]`) and its last error.
-    quick_connect: String,
-    quick_connect_error: Option<String>,
+    /// Why the last quick connect failed, and for what was typed then (shown while the field
+    /// still holds that).
+    quick_connect_error: Option<(String, String)>,
     /// The key picked for quick connect (`None` = automatic).
     quick_key: Option<KeySource>,
     /// Keys in `~/.ssh` and the vault.
@@ -129,8 +127,6 @@ pub struct App {
     /// Saved connections, kept in step with `bookmarks.toml` in the background (`None` without a
     /// config folder).
     bookmarks: Option<crate::config::bookmark_sync::BookmarkSync>,
-    /// The quick-connect suggestion list.
-    quick: QuickSuggest,
     /// The bookmark editor, while open.
     bookmark_editor: Option<bookmarks::EditorState>,
     /// Custom bookmark icons (`icons/`), loaded as they are first drawn.
@@ -177,17 +173,6 @@ pub struct App {
     paste_options: crate::ui::multi_paste::PasteOptions,
     /// The main window, as the owner of file dialogs.
     hwnd: Option<std::num::NonZeroIsize>,
-}
-
-/// The bookmarks listed under quick connect while typing.
-#[derive(Debug, Default)]
-struct QuickSuggest {
-    /// Chosen with the arrow keys (Enter opens it).
-    pick: Option<usize>,
-    /// The pointer is over the list.
-    hovered: bool,
-    /// Esc hid it until the text changes.
-    dismissed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,7 +243,7 @@ struct ShellScan {
 }
 
 /// Side panel widths and the gap between panels, in points.
-const SIDEBAR_W: f32 = 260.0;
+const SIDEBAR_W: f32 = 280.0;
 const PANEL_GAP: f32 = 10.0;
 /// How long a new SSH shell must be quiet before the folder-report hook is typed into it.
 const HOOK_QUIET: Duration = Duration::from_millis(600);
@@ -414,7 +399,6 @@ impl App {
             scheme,
             schemes,
             keymap,
-            quick_connect: String::new(),
             quick_connect_error: None,
             quick_key: None,
             keys: KeyCatalog::default(),
@@ -427,7 +411,6 @@ impl App {
             pending_bookmark: None,
             pending_edit: launch.edit.clone(),
             bookmark_editor: None,
-            quick: Default::default(),
             icons: crate::ui::icon_set::IconCache::new(icons_dir),
             icon_dialog: None,
             import: None,
@@ -674,152 +657,43 @@ impl App {
         );
     }
 
-    /// The quick-connect field at the top of the sidebar: `user@host[:port]` (SSH) or
-    /// `telnet://host[:port]`, Enter connects.
-    /// Returns the bottom of what it drew.
-    fn quick_connect(&mut self, ui: &mut egui::Ui, rect: Rect, theme: &Theme) -> f32 {
-        let ctx = ui.ctx().clone();
-        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-            ui.label(egui::RichText::new("Quick connect").color(theme.text_dim.color()));
-            // Matching bookmarks drop down under the field while typing.
-            let field_id = egui::Id::unique("climinal-quick-connect");
-            let suggested: Vec<Bookmark> = match (&self.bookmarks, self.quick.dismissed) {
-                (Some(sync), false) => {
-                    sidebar::suggestions(sync.contents(), &self.quick_connect, 6)
-                        .into_iter()
-                        .cloned()
-                        .collect()
+    /// Quick connect, from the sidebar's field: `[ssh://]user@host[:port]` opens SSH with the
+    /// chosen key, `telnet://host[:port]` Telnet. On a mistake the text stays, with the reason.
+    fn quick_connect(&mut self, ctx: &egui::Context, typed: String) {
+        let failed = |app: &mut Self, e: String| {
+            app.quick_connect_error = Some((typed.clone(), e));
+            app.sidebar.focus_query();
+        };
+        if typed
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("telnet://")
+        {
+            match TelnetTarget::parse(&typed) {
+                Ok(target) => {
+                    self.sidebar.clear_query();
+                    self.open_telnet(ctx, target, Place::NEW_TAB, None, Default::default());
                 }
-                _ => Vec::new(),
-            };
-            let focused = ctx.memory(|m| m.has_focus(field_id));
-            let open = !suggested.is_empty() && (focused || self.quick.hovered);
-            if open && focused {
-                // Taken before the field sees them.
-                let (down, up, escape) = ui.input_mut(|i| {
-                    (
-                        i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-                        i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-                        i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
-                    )
-                });
-                let last = suggested.len() - 1;
-                if down {
-                    self.quick.pick = Some(self.quick.pick.map_or(0, |p| (p + 1).min(last)));
+                Err(e) => failed(self, e),
+            }
+            return;
+        }
+        match SshTarget::parse(&typed, &ssh::default_user()) {
+            Ok(target) => match self.auth_for(self.quick_key.as_ref()) {
+                Ok(auth) => {
+                    self.sidebar.clear_query();
+                    self.open_ssh(ctx, target, auth, Place::NEW_TAB, None, None);
                 }
-                if up {
-                    self.quick.pick = self.quick.pick.and_then(|p| p.checked_sub(1));
-                }
-                if escape {
-                    self.quick.dismissed = true;
-                    self.quick.pick = None;
-                }
-            }
-            if self.quick.pick.is_some_and(|p| p >= suggested.len()) {
-                self.quick.pick = None;
-            }
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.quick_connect)
-                    .id(field_id)
-                    .hint_text("user@host[:port] or telnet://host")
-                    .desired_width(f32::INFINITY),
-            );
-            if field.changed() {
-                self.quick_connect_error = None;
-                self.quick.dismissed = false;
-                self.quick.pick = None;
-            }
-            let mut chosen = None;
-            if open && !self.quick.dismissed {
-                let area = egui::Area::new(egui::Id::unique("climinal-quick-suggest"))
-                    .order(egui::Order::Foreground)
-                    .fixed_pos(field.rect.left_bottom() + Vec2::new(0.0, 4.0))
-                    .show(&ctx, |ui| {
-                        egui::Frame::popup(ui.style())
-                            .show(ui, |ui| {
-                                ui.set_width(field.rect.width() - 12.0);
-                                let refs: Vec<&Bookmark> = suggested.iter().collect();
-                                sidebar::suggestion_list(
-                                    ui,
-                                    &refs,
-                                    self.quick.pick,
-                                    &self.icons,
-                                    theme,
-                                )
-                            })
-                            .inner
-                    });
-                // A click on the list takes the focus from the field: keep the list until then.
-                self.quick.hovered = area.response.contains_pointer();
-                chosen = area.inner;
-            } else {
-                self.quick.hovered = false;
-            }
-            let submitted = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if submitted && chosen.is_none() {
-                chosen = self.quick.pick;
-            }
-            let telnet = self.quick_connect.trim_start().starts_with("telnet://");
-            if let Some(b) = chosen.and_then(|i| suggested.get(i)) {
-                self.quick_connect.clear();
-                self.quick = Default::default();
-                self.connect_bookmark(&ctx, b, Place::NEW_TAB);
-            } else if submitted && telnet {
-                match TelnetTarget::parse(&self.quick_connect) {
-                    Ok(target) => {
-                        self.quick_connect.clear();
-                        self.open_telnet(&ctx, target, Place::NEW_TAB, None, Default::default());
-                    }
-                    Err(e) => {
-                        self.quick_connect_error = Some(e);
-                        field.request_focus();
+                Err(e) => {
+                    self.quick_connect_error = Some((typed.clone(), e));
+                    if self.vault.as_ref().map(VaultManager::status) == Some(VaultStatus::Locked) {
+                        self.vault_action(ctx, VaultAction::Unlock);
                     }
                 }
-            } else if submitted {
-                match SshTarget::parse(&self.quick_connect, &ssh::default_user()) {
-                    Ok(target) => match self.auth_for(self.quick_key.as_ref()) {
-                        Ok(auth) => {
-                            self.quick_connect.clear();
-                            self.open_ssh(&ctx, target, auth, Place::NEW_TAB, None, None);
-                        }
-                        Err(e) => {
-                            self.quick_connect_error = Some(e);
-                            if self.vault.as_ref().map(VaultManager::status)
-                                == Some(VaultStatus::Locked)
-                            {
-                                self.vault_action(&ctx, VaultAction::Unlock);
-                            }
-                        }
-                    },
-                    Err(e) => {
-                        self.quick_connect_error = Some(e);
-                        field.request_focus();
-                    }
-                }
-            }
-            if let Some(e) = &self.quick_connect_error {
-                ui.label(egui::RichText::new(e).color(theme.danger.color()).small());
-            }
-            ui.add_space(2.0);
-            let picked = key_picker::show(
-                ui,
-                "quick-connect-key",
-                &mut self.quick_key,
-                &self.keys,
-                theme,
-            );
-            if picked.changed {
-                self.quick_connect_error = None;
-            }
-            if picked.browse {
-                self.pick_file(&ctx, FilePick::BrowseKey);
-            }
-        })
-        .response
-        .rect
-        .bottom()
+            },
+            Err(e) => failed(self, e),
+        }
     }
-
     /// Shows the oldest question from a session (host key, login) as a modal.
     fn question_dialog(&mut self, ctx: &egui::Context) {
         // Questions from panes that were closed meanwhile are dropped (that cancels them).
@@ -2011,20 +1885,7 @@ impl App {
             self.file_panel(ui, rect, &theme);
         }
         if let Some(rect) = sidebar {
-            let header = Rect::from_min_size(
-                rect.min + Vec2::new(16.0, 8.0),
-                Vec2::new(rect.width() - 24.0, 32.0),
-            );
-            let quick = Rect::from_min_size(
-                rect.min + Vec2::new(16.0, 44.0),
-                Vec2::new(rect.width() - 32.0, 120.0),
-            );
-            let bottom = self.quick_connect(ui, quick, &theme);
-            let tree = Rect::from_min_max(
-                Pos2::new(rect.left() + 10.0, bottom + 12.0),
-                rect.max - Vec2::new(10.0, 10.0),
-            );
-            self.bookmark_sidebar(ui, header, tree, &theme);
+            self.bookmark_sidebar(ui, rect, &theme);
         }
     }
 

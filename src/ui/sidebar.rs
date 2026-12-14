@@ -19,7 +19,7 @@ use crate::ui::dialog as dlg;
 use crate::ui::icon_set::{self, IconCache};
 use crate::ui::theme::{Theme, parse_hex};
 
-const ROW_H: f32 = 26.0;
+const ROW_H: f32 = 30.0;
 const INDENT: f32 = 16.0;
 
 /// What the user asked for. (A few per frame at most, so the size difference doesn't matter.)
@@ -40,6 +40,8 @@ pub enum SidebarAction {
     FolderIcon(String),
     /// The hide button in the header.
     Hide,
+    /// Connect to what was typed in the field (`[ssh://|telnet://][user@]host[:port]`).
+    QuickConnect(String),
 }
 
 /// A row of the tree.
@@ -58,109 +60,57 @@ pub enum Row<'a> {
     },
 }
 
-/// Does `b` match the search (name, host or user contains it, ignoring case)?
-/// `needle` must already be lowercase.
+/// Does `b` match the search: its name, host, user or `user@host` contains it, ignoring case and
+/// an `ssh://` or `telnet://` in front? `needle` must already be lowercase.
 fn matches(b: &Bookmark, needle: &str) -> bool {
+    let needle = needle
+        .strip_prefix("ssh://")
+        .or_else(|| needle.strip_prefix("telnet://"))
+        .unwrap_or(needle);
     needle.is_empty()
         || [&b.name, &b.host, &b.user]
             .iter()
             .any(|f| f.to_lowercase().contains(needle))
+        || format!("{}@{}", b.user, b.host)
+            .to_lowercase()
+            .contains(needle)
 }
 
-/// Bookmarks for the quick-connect suggestions: name, host, user or `user@host` contains what was
-/// typed (ignoring case and an `ssh://` / `telnet://` prefix); names starting with it first,
-/// then by name; at most `max`.
-pub fn suggestions<'a>(contents: &'a Contents, typed: &str, max: usize) -> Vec<&'a Bookmark> {
-    let typed = typed.trim().to_lowercase();
-    let needle = typed
-        .strip_prefix("ssh://")
-        .or_else(|| typed.strip_prefix("telnet://"))
-        .unwrap_or(&typed);
-    if needle.is_empty() {
-        return Vec::new();
-    }
-    let mut found: Vec<&Bookmark> = contents
-        .bookmarks
+/// The typed text, if it reads as an address to connect to:
+/// `[ssh://|telnet://][user@]host[:port]`. A bare name (no scheme, `@`, `.` or `:`) is taken only when
+/// `bare` is set, i.e. when no bookmark matches it; otherwise it is a search.
+pub fn connect_target(typed: &str, bare: bool) -> Option<&str> {
+    let typed = typed.trim();
+    let lower = typed.to_ascii_lowercase();
+    let rest = ["ssh://", "telnet://"]
         .iter()
-        .filter(|b| {
-            matches(b, needle)
-                || format!("{}@{}", b.user, b.host)
-                    .to_lowercase()
-                    .contains(needle)
-        })
-        .collect();
-    found.sort_by_cached_key(|b| {
-        let name = b.name.to_lowercase();
-        (!name.starts_with(needle), name)
-    });
-    found.truncate(max);
-    found
-}
-
-/// The quick-connect suggestion rows (icon, name, address). Returns the clicked one.
-pub fn suggestion_list(
-    ui: &mut egui::Ui,
-    list: &[&Bookmark],
-    highlighted: Option<usize>,
-    icons: &IconCache,
-    theme: &Theme,
-) -> Option<usize> {
-    let mut clicked = None;
-    ui.spacing_mut().item_spacing.y = 0.0;
-    for (i, b) in list.iter().enumerate() {
-        let (rect, resp) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
-        if resp.hovered() || highlighted == Some(i) {
-            ui.painter()
-                .rect_filled(rect, theme.radius_widget, theme.widget_hover.color());
-        }
-        let mid = rect.center().y;
-        let color = b
-            .icon_color
-            .as_deref()
-            .and_then(icon_set::parse_color)
-            .unwrap_or(theme.text_dim.color());
-        icons
-            .resolve(ui.ctx(), b.icon.as_deref(), kind_icon(b))
-            .paint(
-                ui.painter(),
-                Pos2::new(rect.left() + 14.0, mid),
-                15.0,
-                color,
-            );
-        let x = rect.left() + 30.0;
-        let room = (rect.right() - 6.0 - x).max(12.0);
-        let name = elided(
-            ui,
-            b.name.clone(),
-            theme.body_font(),
-            theme.text.color(),
-            room,
-        );
-        let name_w = name.size().x;
-        ui.painter().galley(
-            Pos2::new(x, mid - name.size().y / 2.0),
-            name,
-            theme.text.color(),
-        );
-        let detail_room = room - name_w - 10.0;
-        if detail_room >= 36.0 {
-            let small = theme.caption_font();
-            let detail = elided(ui, address(b), small, theme.text_faint.color(), detail_room);
-            ui.painter().galley(
-                Pos2::new(
-                    rect.right() - 6.0 - detail.size().x,
-                    mid - detail.size().y / 2.0,
-                ),
-                detail,
-                theme.text_faint.color(),
-            );
-        }
-        if resp.clicked() {
-            clicked = Some(i);
-        }
+        .find(|p| lower.starts_with(*p))
+        .map_or(typed, |p| &typed[p.len()..]);
+    // The user may itself contain '@' (user@domain@host): the host follows the last one.
+    let host_port = match rest.rsplit_once('@') {
+        Some((user, host)) if !user.is_empty() => host,
+        Some(_) => return None,
+        None => rest,
+    };
+    if host_port.starts_with('[') {
+        // An IPv6 address: the parser checks the rest.
+        return host_port.contains(']').then_some(typed);
     }
-    clicked
+    let host = match host_port.rsplit_once(':') {
+        Some((host, port)) if !port.is_empty() && port.bytes().all(|c| c.is_ascii_digit()) => host,
+        Some(_) => return None,
+        None => host_port,
+    };
+    let host_like = host
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric())
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_');
+    // A scheme, a user, a port or a dot makes it an address.
+    let address = typed.len() != host.len() || host.contains('.');
+    (host_like && (address || bare)).then_some(typed)
 }
 
 /// The rows to show, in order: in each folder, subfolders first, then bookmarks, both by name.
@@ -285,9 +235,14 @@ enum Dialog {
 /// Sidebar state kept between frames.
 #[derive(Default)]
 pub struct Sidebar {
-    filter: String,
+    /// The field at the top: a search, or an address to connect to.
+    query: String,
     collapsed: HashSet<String>,
     selected: Option<Selected>,
+    /// The bookmark picked with the arrow keys from the field: Enter opens it.
+    picked: Option<String>,
+    /// The field takes the keyboard on the next frame (a quick connect that failed).
+    focus_query: bool,
     dialog: Option<Dialog>,
     /// The dialog's text field takes the keyboard on its first frame.
     focus_dialog: bool,
@@ -323,53 +278,483 @@ impl Sidebar {
         self.scroll_to_selected = true;
     }
 
+    /// What is typed in the field.
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// Empties the field (its address was connected to).
+    pub fn clear_query(&mut self) {
+        self.query.clear();
+        self.picked = None;
+    }
+
+    /// Gives the field the keyboard on the next frame, to fix what was typed.
+    pub fn focus_query(&mut self) {
+        self.focus_query = true;
+    }
+
     fn open_dialog(&mut self, dialog: Dialog) {
         self.dialog = Some(dialog);
         self.focus_dialog = true;
     }
 }
 
-/// The header (title and buttons) in `header`, then the search field and the tree in `tree`.
+/// What the sidebar's quick connect needs from the app.
+pub struct QuickConnect<'a> {
+    /// Why the last quick connect failed, shown under the field.
+    pub error: Option<&'a str>,
+    /// What quick connect logs in with, in words (the key button's tooltip).
+    pub login: &'a str,
+    /// A key was chosen, not Automatic: the key button is drawn in the accent colour.
+    pub chosen_key: bool,
+    /// Draws the login choices in the key button's menu.
+    pub menu: &'a mut dyn FnMut(&mut egui::Ui),
+}
+
+/// Inside the panel: 10 pt at the sides, 12 pt at the top and bottom.
+const PAD: Vec2 = Vec2::new(10.0, 12.0);
+const FIELD_H: f32 = 36.0;
+const SPACE: f32 = 10.0;
+
+/// The whole sidebar in `rect` (its panel): the header, the field that searches the bookmarks or
+/// connects to an address, the tree, and a summary line.
 #[allow(clippy::too_many_arguments)] // the app passes its parts; a struct would only rename them
 pub fn show(
     ui: &mut egui::Ui,
-    header: Rect,
-    tree: Rect,
+    rect: Rect,
     state: &mut Sidebar,
     contents: Option<&Contents>,
     error: Option<&str>,
+    quick: QuickConnect,
     icons: &IconCache,
     theme: &Theme,
 ) -> Vec<SidebarAction> {
     let mut actions = Vec::new();
+    let inner = rect.shrink2(PAD);
+    let header = Rect::from_min_size(inner.min, Vec2::new(inner.width(), 28.0));
     show_header(ui, header, state, contents, theme, &mut actions);
+    let Some(contents) = contents else {
+        ui.painter().text(
+            Pos2::new(inner.left() + 6.0, header.bottom() + SPACE),
+            egui::Align2::LEFT_TOP,
+            "Bookmarks need a config folder.",
+            theme.body_font(),
+            theme.text_dim.color(),
+        );
+        return actions;
+    };
+
+    // The field. The arrow keys move through the matching bookmarks from it.
+    let field_rect = Rect::from_min_size(
+        Pos2::new(inner.left(), header.bottom() + SPACE),
+        Vec2::new(inner.width(), FIELD_H),
+    );
+    let field_id = egui::Id::unique("climinal-sidebar-query");
+    let before = rows(contents, &state.collapsed, &state.query);
+    if ui.ctx().memory(|m| m.has_focus(field_id)) {
+        let (down, up) = ui.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+            )
+        });
+        if down || up {
+            step_pick(state, &before, down);
+        }
+    }
+    let field = query_field(
+        ui,
+        field_rect,
+        field_id,
+        state,
+        quick.login,
+        quick.chosen_key,
+        quick.menu,
+        theme,
+    );
+    if field.changed() {
+        state.picked = None;
+    }
+    // The field lets go of the keyboard on Escape; clear it then too.
+    if (field.has_focus() || field.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        state.clear_query();
+    }
+
+    let rows = rows(contents, &state.collapsed, &state.query);
+    let bookmarks: Vec<&Bookmark> = rows
+        .iter()
+        .filter_map(|r| match r {
+            Row::Bookmark { bookmark, .. } => Some(*bookmark),
+            Row::Folder { .. } => None,
+        })
+        .collect();
+    if state
+        .picked
+        .as_ref()
+        .is_some_and(|id| !bookmarks.iter().any(|b| &b.id == id))
+    {
+        state.picked = None;
+    }
+    let searching = !state.query.trim().is_empty();
+    let target = connect_target(&state.query, bookmarks.is_empty()).map(str::to_owned);
+
+    // Enter: the picked bookmark, else the address, else the first match.
+    if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if let Some(id) = state.picked.clone() {
+            actions.push(SidebarAction::Connect(id));
+        } else if let Some(target) = &target {
+            actions.push(SidebarAction::QuickConnect(target.clone()));
+        } else if let Some(first) = bookmarks.first().filter(|_| searching) {
+            actions.push(SidebarAction::Connect(first.id.clone()));
+        }
+    }
+
+    let mut y = field_rect.bottom() + SPACE;
+    for e in [quick.error, error].into_iter().flatten() {
+        let galley = ui.painter().layout(
+            e.to_owned(),
+            theme.caption_font(),
+            theme.danger.color(),
+            inner.width() - 12.0,
+        );
+        let h = galley.size().y;
+        ui.painter().galley(
+            Pos2::new(inner.left() + 6.0, y),
+            galley,
+            theme.danger.color(),
+        );
+        y += h + 6.0;
+    }
+    if let Some(target) = &target {
+        let row = Rect::from_min_size(
+            Pos2::new(inner.left(), y),
+            Vec2::new(inner.width(), FIELD_H),
+        );
+        if connect_row(ui, row, target, state.picked.is_none(), theme) {
+            actions.push(SidebarAction::QuickConnect(target.clone()));
+        }
+        y = row.bottom() + 6.0;
+    }
+    if searching && !bookmarks.is_empty() {
+        ui.painter().text(
+            Pos2::new(inner.left() + 10.0, y + 4.0),
+            egui::Align2::LEFT_TOP,
+            "MATCHING BOOKMARKS",
+            theme.small_font(),
+            theme.text_dim.color(),
+        );
+        y += 22.0;
+    }
+
+    // The summary line at the bottom, under a rule.
+    let footer = Rect::from_min_max(Pos2::new(inner.left(), inner.bottom() - 16.0), inner.max);
+    ui.painter().hline(
+        footer.x_range(),
+        footer.top() - 8.5,
+        egui::Stroke::new(1.0, theme.panel_rim.color()),
+    );
+    let folders = contents.all_folders().len();
+    ui.painter().text(
+        Pos2::new(footer.left() + 6.0, footer.center().y),
+        egui::Align2::LEFT_CENTER,
+        format!(
+            "{} · {}",
+            plural(contents.bookmarks.len(), "bookmark"),
+            plural(folders, "folder")
+        ),
+        theme.caption_font(),
+        theme.text_dim.color(),
+    );
+    ui.painter().text(
+        Pos2::new(footer.right() - 6.0, footer.center().y),
+        egui::Align2::RIGHT_CENTER,
+        "Double-click opens",
+        theme.caption_font(),
+        theme.text_dim.color(),
+    );
+
+    let tree = Rect::from_min_max(
+        Pos2::new(inner.left(), y),
+        Pos2::new(inner.right(), footer.top() - 16.0),
+    );
     ui.scope_builder(egui::UiBuilder::new().max_rect(tree), |ui| {
-        let Some(contents) = contents else {
+        tree_view(
+            ui,
+            state,
+            &rows,
+            target.is_some(),
+            contents,
+            icons,
+            theme,
+            &mut actions,
+        );
+    });
+    dialogs(ui.ctx(), state, Some(contents), &mut actions, theme);
+    actions
+}
+
+fn plural(n: usize, word: &str) -> String {
+    match n {
+        1 => format!("1 {word}"),
+        n => format!("{n} {word}s"),
+    }
+}
+
+/// Moves the arrow-key pick one bookmark down or up; up from the first goes back to the field.
+fn step_pick(state: &mut Sidebar, rows: &[Row], down: bool) {
+    let ids: Vec<&str> = rows
+        .iter()
+        .filter_map(|r| match r {
+            Row::Bookmark { bookmark, .. } => Some(bookmark.id.as_str()),
+            Row::Folder { .. } => None,
+        })
+        .collect();
+    let at = state
+        .picked
+        .as_deref()
+        .and_then(|p| ids.iter().position(|id| *id == p));
+    let next = match (at, down) {
+        (None, true) => ids.first(),
+        (Some(i), true) => ids.get(i + 1).or(ids.get(i)),
+        (Some(i), false) => i.checked_sub(1).and_then(|i| ids.get(i)),
+        (None, false) => None,
+    };
+    state.picked = next.map(|id| (*id).to_owned());
+    if let Some(id) = &state.picked {
+        state.selected = Some(Selected::Bookmark(id.clone()));
+        state.scroll_to_selected = true;
+    }
+}
+
+/// A borderless icon button: the glyph brightens and a soft square shows on hover.
+fn icon_button(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    id: egui::Id,
+    glyph: &str,
+    tip: &str,
+    color: egui::Color32,
+    theme: &Theme,
+) -> egui::Response {
+    let resp = ui.interact(rect, id, Sense::click());
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(id.with("hover"), resp.hovered(), 0.12);
+    ui.painter().rect_filled(
+        rect,
+        7.0,
+        egui::Color32::TRANSPARENT.lerp_to_gamma(theme.widget_hover.color(), hover),
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        glyph,
+        theme.icon_font(theme.size.icon),
+        color.lerp_to_gamma(theme.text.color(), hover * 0.6),
+    );
+    let label = tip.to_owned();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    resp.on_hover_text(tip)
+}
+
+/// The field: search the bookmarks, or type an address to connect to. A ✕ empties it; the key
+/// button picks how quick connect logs in.
+#[allow(clippy::too_many_arguments)]
+fn query_field(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    id: egui::Id,
+    state: &mut Sidebar,
+    login: &str,
+    chosen_key: bool,
+    menu: &mut dyn FnMut(&mut egui::Ui),
+    theme: &Theme,
+) -> egui::Response {
+    let focused = ui.ctx().memory(|m| m.has_focus(id));
+    let p = ui.painter();
+    p.rect_filled(rect, 9.0, theme.widget_fill.color());
+    if focused {
+        p.rect_stroke(
+            rect.expand(1.0),
+            10.0,
+            egui::Stroke::new(3.0, theme.accent.color().gamma_multiply(0.35)),
+            egui::StrokeKind::Outside,
+        );
+    }
+    p.rect_stroke(
+        rect,
+        9.0,
+        egui::Stroke::new(
+            1.0,
+            if focused {
+                theme.accent.color()
+            } else {
+                theme.widget_rim.color()
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    p.text(
+        Pos2::new(rect.left() + 18.0, rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        ph::MAGNIFYING_GLASS,
+        theme.icon_font(theme.size.icon),
+        theme.text_dim.color(),
+    );
+
+    let key = Rect::from_center_size(
+        Pos2::new(rect.right() - 18.0, rect.center().y),
+        Vec2::splat(28.0),
+    );
+    let key_color = if chosen_key {
+        theme.accent.color()
+    } else {
+        theme.text_dim.color()
+    };
+    let key_resp = icon_button(
+        ui,
+        key,
+        id.with("key"),
+        ph::KEY,
+        &format!("Quick connect logs in with: {login}"),
+        key_color,
+        theme,
+    );
+    egui::Popup::menu(&key_resp)
+        .align(egui::RectAlign::BOTTOM_END)
+        .width(380.0)
+        .show(|ui| {
+            // One line per key: name, type, fingerprint.
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.label(
-                egui::RichText::new("Bookmarks need a config folder.")
+                egui::RichText::new("QUICK CONNECT LOGS IN WITH")
+                    .font(theme.small_font())
                     .color(theme.text_dim.color()),
             );
-            return;
-        };
-        let search = ui.add(
-            egui::TextEdit::singleline(&mut state.filter)
-                .hint_text(format!("{}  Search name, host, user", ph::MAGNIFYING_GLASS))
-                .desired_width(f32::INFINITY),
-        );
-        // The field lets go of the keyboard on Escape; clear it then too.
-        if (search.has_focus() || search.lost_focus())
-            && ui.input(|i| i.key_pressed(egui::Key::Escape))
+            menu(ui);
+        });
+
+    let mut right = key.left() - 2.0;
+    if !state.query.is_empty() {
+        let clear =
+            Rect::from_center_size(Pos2::new(right - 12.0, rect.center().y), Vec2::splat(24.0));
+        if icon_button(
+            ui,
+            clear,
+            id.with("clear"),
+            ph::X,
+            "Clear",
+            theme.text_dim.color(),
+            theme,
+        )
+        .clicked()
         {
-            state.filter.clear();
+            state.clear_query();
+            ui.ctx().memory_mut(|m| m.request_focus(id));
         }
-        if let Some(e) = error {
-            ui.label(egui::RichText::new(e).color(theme.danger.color()).small());
-        }
-        ui.add_space(4.0);
-        tree_view(ui, state, contents, icons, theme, &mut actions);
+        right = clear.left() - 2.0;
+    }
+
+    let text = Rect::from_min_max(
+        Pos2::new(rect.left() + 32.0, rect.top()),
+        Pos2::new(right, rect.bottom()),
+    );
+    let field = ui.put(
+        text,
+        egui::TextEdit::singleline(&mut state.query)
+            .id(id)
+            .frame(egui::Frame::NONE)
+            .font(theme.body_font())
+            .hint_text("Search, or user@host to connect")
+            .desired_width(text.width())
+            .align(egui::Align2::LEFT_CENTER),
+    );
+    if std::mem::take(&mut state.focus_query) {
+        field.request_focus();
+    }
+    field
+}
+
+/// "Connect to user@host" under the field; `enter` shows that Enter does it. Returns a click.
+fn connect_row(ui: &mut egui::Ui, rect: Rect, target: &str, enter: bool, theme: &Theme) -> bool {
+    let resp = ui.interact(
+        rect,
+        egui::Id::unique("climinal-sidebar-connect"),
+        Sense::click(),
+    );
+    let accent = theme.accent.color();
+    let p = ui.painter();
+    p.rect_filled(
+        rect,
+        8.0,
+        accent.gamma_multiply(if resp.hovered() { 0.2 } else { 0.13 }),
+    );
+    p.rect_stroke(
+        rect,
+        8.0,
+        egui::Stroke::new(1.0, accent.gamma_multiply(0.35)),
+        egui::StrokeKind::Inside,
+    );
+    p.text(
+        Pos2::new(rect.left() + 18.0, rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        ph::ARROW_RIGHT,
+        theme.icon_font(theme.size.icon),
+        accent,
+    );
+    let mut right = rect.right() - 8.0;
+    if enter {
+        let kbd = ui.painter().layout_no_wrap(
+            "Enter".to_owned(),
+            theme.small_font(),
+            theme.text_dim.color(),
+        );
+        let chip = Rect::from_min_size(
+            Pos2::new(right - kbd.size().x - 12.0, rect.center().y - 9.0),
+            Vec2::new(kbd.size().x + 12.0, 18.0),
+        );
+        ui.painter().rect_stroke(
+            chip,
+            5.0,
+            egui::Stroke::new(1.0, theme.widget_rim.color()),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().galley(
+            chip.center() - kbd.size() / 2.0,
+            kbd,
+            theme.text_dim.color(),
+        );
+        right = chip.left() - 8.0;
+    }
+    let x = rect.left() + 34.0;
+    let mut job = LayoutJob::default();
+    job.append(
+        "Connect to ",
+        0.0,
+        egui::TextFormat::simple(theme.body_font(), theme.text_dim.color()),
+    );
+    job.append(
+        target,
+        0.0,
+        egui::TextFormat::simple(theme.body_font(), theme.text.color()),
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width: (right - x).max(12.0),
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    ui.painter().galley(
+        Pos2::new(x, rect.center().y - galley.size().y / 2.0),
+        galley,
+        theme.text.color(),
+    );
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Connect to {target}"))
     });
-    dialogs(ui.ctx(), state, contents, &mut actions, theme);
-    actions
+    resp.clicked()
 }
 
 fn show_header(
@@ -382,29 +767,24 @@ fn show_header(
 ) {
     let usable = contents.is_some();
     ui.painter().text(
-        Pos2::new(rect.left(), rect.center().y),
+        Pos2::new(rect.left() + 6.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         "Bookmarks",
         theme.title_font(),
         theme.text.color(),
     );
-    let button = |ui: &mut egui::Ui, slot: usize, icon: &str, tip: &str, enabled: bool| {
-        let r = Rect::from_center_size(
-            Pos2::new(rect.right() - 12.0 - slot as f32 * 28.0, rect.center().y),
-            Vec2::splat(24.0),
+    let button = |ui: &mut egui::Ui, slot: usize, icon: &str, tip: &str| {
+        let r = Rect::from_min_size(
+            Pos2::new(rect.right() - 28.0 - slot as f32 * 30.0, rect.top()),
+            Vec2::splat(28.0),
         );
-        ui.put(
-            r,
-            egui::Button::new(egui::RichText::new(icon).size(theme.size.icon_medium)).frame(false),
-        )
-        .on_hover_text(tip)
-        .clicked()
-            && enabled
+        let id = egui::Id::unique(("climinal-sidebar-header", slot));
+        icon_button(ui, r, id, icon, tip, theme.text_dim.color(), theme).clicked()
     };
-    if button(ui, 0, ph::CARET_DOUBLE_LEFT, "Hide the sidebar", true) {
+    if button(ui, 0, ph::CARET_DOUBLE_LEFT, "Hide the sidebar") {
         actions.push(SidebarAction::Hide);
     }
-    if button(ui, 2, ph::PLUS, "New bookmark", usable) {
+    if button(ui, 2, ph::PLUS, "New bookmark") && usable {
         let folder = match &state.selected {
             Some(Selected::Folder(f)) => f.clone(),
             Some(Selected::Bookmark(id)) => contents
@@ -415,7 +795,7 @@ fn show_header(
         };
         actions.push(SidebarAction::New { folder });
     }
-    if button(ui, 1, ph::FOLDER_PLUS, "New folder", usable) {
+    if button(ui, 1, ph::FOLDER_PLUS, "New folder") && usable {
         let parent = match &state.selected {
             Some(Selected::Folder(f)) => f.clone(),
             _ => String::new(),
@@ -427,9 +807,12 @@ fn show_header(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tree_view(
     ui: &mut egui::Ui,
     state: &mut Sidebar,
+    rows: &[Row],
+    connectable: bool,
     contents: &Contents,
     icons: &IconCache,
     theme: &Theme,
@@ -437,20 +820,18 @@ fn tree_view(
 ) {
     #[cfg(test)]
     state.drawn.clear();
-    let started = std::time::Instant::now();
-    let rows = rows(contents, &state.collapsed, &state.filter);
-    let built = started.elapsed();
-    if built > std::time::Duration::from_millis(2) {
-        tracing::debug!(target: "climinal::perf", rows = rows.len(), ?built, "slow bookmark tree");
-    }
     let area = ui.available_rect_before_wrap();
-    if rows.is_empty() {
-        let text = if !state.filter.trim().is_empty() {
+    if rows.is_empty() && !connectable {
+        let text = if !state.query.trim().is_empty() {
             "No bookmarks match."
         } else {
             "No bookmarks yet.\nClick + above, or right-click a tab\nand choose \"Save as bookmark\"."
         };
-        ui.label(egui::RichText::new(text).color(theme.text_dim.color()));
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new(text).color(theme.text_dim.color()));
+        });
     }
     // The space around the rows: drop to the top level, right-click for a new folder.
     // Registered before the rows, so the rows (on top) get their own clicks.
@@ -554,32 +935,52 @@ fn tree_row(
         drop_into(&dragged, target, contents, state, actions);
     }
 
-    // Look.
+    // Look: a raised pill under the selected row, a soft one on hover, a line per level.
     let hover = ui
         .ctx()
         .animate_bool_with_time(id.with("hover"), resp.hovered(), 0.12);
-    let fill = if selected {
-        theme.widget_active.color()
+    let shape_r = rect.shrink2(Vec2::new(0.0, 0.5));
+    if selected {
+        painter.rect_filled(
+            shape_r.translate(Vec2::new(0.0, 1.0)),
+            8.0,
+            theme.panel_shadow.color().gamma_multiply(0.5),
+        );
+        painter.rect_filled(shape_r, 8.0, theme.raised_fill.color());
+        painter.hline(
+            (shape_r.left() + 8.0)..=(shape_r.right() - 8.0),
+            shape_r.top() + 0.5,
+            egui::Stroke::new(1.0, theme.panel_highlight.color()),
+        );
     } else {
-        theme.widget_hover.color().gamma_multiply(hover)
-    };
-    let shape_r = rect.shrink2(Vec2::new(2.0, 1.0));
-    painter.rect_filled(shape_r, theme.radius_widget, fill);
+        painter.rect_filled(
+            shape_r,
+            8.0,
+            theme.widget_fill.color().gamma_multiply(hover),
+        );
+    }
     if drop_here {
         painter.rect_stroke(
             shape_r,
-            theme.radius_widget,
+            8.0,
             egui::Stroke::new(1.5, theme.accent.color()),
             egui::StrokeKind::Inside,
         );
     }
-    let mut x = rect.left() + 6.0 + depth as f32 * INDENT;
+    for level in 0..depth {
+        painter.vline(
+            rect.left() + 15.5 + level as f32 * INDENT,
+            rect.y_range(),
+            egui::Stroke::new(1.0, theme.panel_rim.color().gamma_multiply(0.7)),
+        );
+    }
     let mid = rect.center().y;
-    let small = theme.caption_font();
-    let (icon, icon_color, name, detail) = match row {
+    let right = rect.right() - 8.0;
+    let (name, detail) = match row {
         Row::Folder {
             path, open, count, ..
         } => {
+            let mut x = rect.left() + 8.0 + depth as f32 * INDENT;
             painter.text(
                 Pos2::new(x + 5.0, mid),
                 egui::Align2::CENTER_CENTER,
@@ -588,56 +989,83 @@ fn tree_row(
                 } else {
                     ph::CARET_RIGHT
                 },
-                small.clone(),
+                theme.icon_font(theme.size.icon_tiny),
                 theme.text_dim.color(),
             );
+            x += 18.0;
+            // A folder shows an icon only when one was chosen for it.
             let style = contents.folder_icons.get(path);
-            let fallback = if *open { ph::FOLDER_OPEN } else { ph::FOLDER };
-            (
-                icons.resolve(ui.ctx(), style.and_then(|s| s.icon.as_deref()), fallback),
-                style
+            if let Some(chosen) = style.and_then(|s| s.icon.as_deref()) {
+                let color = style
                     .and_then(|s| s.color.as_deref())
                     .and_then(icon_set::parse_color)
-                    .unwrap_or(theme.accent.color()),
-                folder_name(path).to_owned(),
+                    .unwrap_or(theme.accent.color());
+                icons.resolve(ui.ctx(), Some(chosen), ph::FOLDER).paint(
+                    painter,
+                    Pos2::new(x + 7.5, mid),
+                    15.0,
+                    color,
+                );
+                x += 23.0;
+            }
+            // The count in a pill at the right.
+            let n = ui.painter().layout_no_wrap(
                 count.to_string(),
-            )
+                theme.small_font(),
+                theme.text_dim.color(),
+            );
+            let pill = Rect::from_min_max(
+                Pos2::new(right - (n.size().x + 12.0).max(18.0), mid - 9.0),
+                Pos2::new(right, mid + 9.0),
+            );
+            painter.rect_filled(pill, 9.0, theme.widget_fill.color());
+            painter.galley(pill.center() - n.size() / 2.0, n, theme.text_dim.color());
+            ((x, folder_name(path).to_owned(), pill.left() - 8.0), None)
         }
-        Row::Bookmark { bookmark, .. } => (
-            icons.resolve(ui.ctx(), bookmark.icon.as_deref(), kind_icon(bookmark)),
-            bookmark
+        Row::Bookmark { bookmark, .. } => {
+            let x = rect.left() + 12.0 + depth as f32 * INDENT;
+            let color = bookmark
                 .icon_color
                 .as_deref()
                 .and_then(parse_hex)
-                .map_or(theme.text_dim.color(), |c| c.color()),
-            bookmark.name.clone(),
-            address(bookmark),
-        ),
+                .map_or(theme.accent.color(), |c| c.color());
+            icons
+                .resolve(ui.ctx(), bookmark.icon.as_deref(), kind_icon(bookmark))
+                .paint(painter, Pos2::new(x + 7.5, mid), 15.0, color);
+            (
+                (x + 23.0, bookmark.name.clone(), right),
+                Some(address(bookmark)),
+            )
+        }
     };
-    x += 14.0;
-    icon.paint(painter, Pos2::new(x + 8.0, mid), 15.0, icon_color);
-    x += 22.0;
-    let right = rect.right() - 8.0;
-    // The name comes first; the address gets what is left (and hides when that is too little).
-    const GAP: f32 = 10.0;
-    let room = (right - x).max(12.0);
-    let name_font = theme.body_font();
-    let name_galley = elided(ui, name, name_font, theme.text.color(), room);
-    let detail_room = room - name_galley.size().x - GAP;
+    // The name comes first; the address gets what is left, at most 110 pt (and hides when that is
+    // too little).
+    let (x, name, name_right) = name;
+    let room = (name_right - x).max(12.0);
+    let name_galley = elided(ui, name, theme.body_font(), theme.text.color(), room);
+    let detail_room = (room - name_galley.size().x - 10.0).min(110.0);
     painter.galley(
         Pos2::new(x, mid - name_galley.size().y / 2.0),
         name_galley,
         theme.text.color(),
     );
-    if detail_room >= 36.0 {
-        let detail_galley = elided(ui, detail, small, theme.text_faint.color(), detail_room);
+    if let Some(detail) = detail
+        && detail_room >= 36.0
+    {
+        let detail_galley = elided(
+            ui,
+            detail,
+            theme.caption_font(),
+            theme.text_dim.color(),
+            detail_room,
+        );
         painter.galley(
             Pos2::new(
                 right - detail_galley.size().x,
                 mid - detail_galley.size().y / 2.0,
             ),
             detail_galley,
-            theme.text_faint.color(),
+            theme.text_dim.color(),
         );
     }
 
@@ -1190,28 +1618,48 @@ mod tests {
     }
 
     #[test]
-    fn quick_connect_suggestions() {
+    fn search_matches_user_at_host_and_ignores_the_scheme() {
         let mut c = sample();
         let mut admin = bm("backup", "", "10.0.0.9");
         admin.user = "admin".into();
         c.add(admin);
-        let found = |typed: &str| -> Vec<String> {
-            suggestions(&c, typed, 3)
-                .iter()
-                .map(|b| b.name.clone())
-                .collect()
-        };
-        assert!(found("").is_empty());
-        assert!(found("  ").is_empty());
-        // Names starting with it first, then by name; capped.
-        assert_eq!(found("WEB"), ["Web-1", "web-2"]);
-        assert_eq!(found("10.0.0"), ["backup", "Web-1", "web-2"]);
+        let found = |typed: &str| names(&rows(&c, &HashSet::new(), typed));
         assert_eq!(found("ssh://admin@10"), ["backup"]);
+        assert_eq!(found("ADMIN@10.0.0.9"), ["backup"]);
         assert_eq!(found("telnet://192.0.2"), ["router"]);
-        assert_eq!(found("lab"), ["lab"]);
-        assert!(found("nothing-like-it").is_empty());
     }
 
+    #[test]
+    fn what_reads_as_an_address() {
+        for typed in [
+            "user@host",
+            "deploy@10.0.0.5:2222",
+            "10.0.0.5",
+            "server.example.org",
+            "router:23",
+            "telnet://router",
+            "ssh://me@box",
+            "me@corp.com@jump",
+            "admin@[fe80::1]:22",
+            "  web-1.lan  ",
+        ] {
+            assert!(connect_target(typed, false).is_some(), "{typed}");
+        }
+        for typed in [
+            "",
+            "web",
+            "two words",
+            "user@",
+            "@host",
+            "host:port",
+            "-dash.lan",
+        ] {
+            assert!(connect_target(typed, false).is_none(), "{typed}");
+        }
+        // A bare name is an address only when no bookmark matches it.
+        assert_eq!(connect_target(" nas ", true), Some("nas"));
+        assert!(connect_target("two words", true).is_none());
+    }
     #[test]
     fn local_bookmarks_get_their_shells_icon() {
         let mut b = Bookmark::new(BookmarkKind::Local, "x");
@@ -1283,11 +1731,16 @@ mod tests {
             let mut output = self.ctx.run_ui(input, |ui| {
                 out.extend(show(
                     ui,
-                    Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(300.0, 30.0)),
-                    Rect::from_min_max(Pos2::new(10.0, 50.0), Pos2::new(310.0, 890.0)),
+                    Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(310.0, 890.0)),
                     state,
                     Some(contents),
                     None,
+                    QuickConnect {
+                        error: None,
+                        login: "Automatic",
+                        chosen_key: false,
+                        menu: &mut |_| {},
+                    },
                     icons,
                     theme,
                 ));
@@ -1419,8 +1872,8 @@ mod tests {
     #[test]
     fn typing_in_search_filters() {
         let mut h = Harness::new(sample());
-        // The search field is the first thing in the tree area.
-        h.click(Pos2::new(100.0, 60.0));
+        // The field is under the header.
+        h.click(FIELD);
         h.frame(vec![egui::Event::Text("192.0.2".into())]);
         assert_eq!(h.labels(), ["router"]);
         h.frame(vec![egui::Event::Key {
@@ -1434,6 +1887,78 @@ mod tests {
         assert!(h.labels().len() > 5);
     }
 
+    /// The middle of the field (the panel starts at y 10: padding, header, space).
+    const FIELD: Pos2 = Pos2::new(100.0, 78.0);
+
+    fn id_of(h: &Harness, name: &str) -> String {
+        h.contents
+            .bookmarks
+            .iter()
+            .find(|b| b.name == name)
+            .unwrap()
+            .id
+            .clone()
+    }
+
+    fn type_in(h: &mut Harness, text: &str) {
+        h.click(FIELD);
+        h.frame(vec![egui::Event::Text(text.into())]);
+        h.frame(Vec::new());
+    }
+
+    #[test]
+    fn enter_connects_to_a_typed_address() {
+        let mut h = Harness::new(sample());
+        type_in(&mut h, "deploy@10.9.9.9:2222");
+        assert!(h.labels().is_empty(), "no bookmark matches");
+        key(&mut h, egui::Key::Enter);
+        assert_eq!(
+            h.actions,
+            [SidebarAction::QuickConnect("deploy@10.9.9.9:2222".into())]
+        );
+        assert_eq!(h.state.query(), "deploy@10.9.9.9:2222", "the app clears it");
+    }
+
+    #[test]
+    fn the_connect_row_connects_on_click() {
+        let mut h = Harness::new(sample());
+        type_in(&mut h, "me@box.lan");
+        // Under the field: the panel's top padding, header, field, space, then the row.
+        h.click(Pos2::new(
+            150.0,
+            10.0 + 12.0 + 28.0 + 10.0 + 36.0 + 10.0 + 18.0,
+        ));
+        assert_eq!(
+            h.actions,
+            [SidebarAction::QuickConnect("me@box.lan".into())]
+        );
+    }
+
+    #[test]
+    fn arrow_keys_pick_a_match_and_enter_opens_it() {
+        let mut h = Harness::new(sample());
+        type_in(&mut h, "web");
+        key(&mut h, egui::Key::ArrowDown);
+        key(&mut h, egui::Key::ArrowDown);
+        key(&mut h, egui::Key::Enter);
+        assert_eq!(h.actions, [SidebarAction::Connect(id_of(&h, "web-2"))]);
+    }
+
+    #[test]
+    fn enter_on_a_search_opens_the_first_match() {
+        let mut h = Harness::new(sample());
+        type_in(&mut h, "lab");
+        key(&mut h, egui::Key::Enter);
+        assert_eq!(h.actions, [SidebarAction::Connect(id_of(&h, "lab"))]);
+    }
+
+    #[test]
+    fn a_bare_name_nothing_matches_is_an_address() {
+        let mut h = Harness::new(sample());
+        type_in(&mut h, "nas");
+        key(&mut h, egui::Key::Enter);
+        assert_eq!(h.actions, [SidebarAction::QuickConnect("nas".into())]);
+    }
     #[test]
     fn right_click_opens_the_menu() {
         let mut h = Harness::new(sample());
