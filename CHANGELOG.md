@@ -6,6 +6,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-14
+
 ### Added
 - A code signing policy in the README (what is signed, by whom, and a privacy statement), linked from the release notes. It is the first step towards code-signed releases, so that the setup stops triggering "Windows protected your PC" (T9.7.2).
 - A Microsoft Store package (MSIX), built by the release workflow for Partner Center: the Store signs it, so installing climinal from the Store shows no SmartScreen warning. It has a `climinal` command-line alias; the "Open climinal here" Explorer entry and portable mode stay with the setup and the zip (T9.8).
