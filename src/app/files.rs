@@ -272,7 +272,7 @@ fn drop_hint(ui: &egui::Ui, rect: Rect, target: Option<&str>, theme: &Theme) {
     };
     let galley = painter.layout(
         text,
-        egui::FontId::proportional(15.0),
+        theme.title_font(),
         theme.text.color(),
         area.width() - 24.0,
     );

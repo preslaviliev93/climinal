@@ -326,7 +326,7 @@ fn grid(
                             rect.center(),
                             egui::Align2::CENTER_CENTER,
                             *glyph,
-                            egui::FontId::proportional(19.0),
+                            theme.icon_font(theme.size.icon_large),
                             theme.text.color(),
                         );
                         let resp = resp.on_hover_text(*name);

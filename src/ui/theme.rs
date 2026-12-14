@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use eframe::egui::{self, Color32, CornerRadius, Shadow, Stroke, Visuals};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Shadow, Stroke, TextStyle, Visuals};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// A colour stored as `#RRGGBB` or `#RRGGBBAA` in theme files.
@@ -107,6 +107,51 @@ pub struct Theme {
     pub radius_panel: u8,
     pub radius_widget: u8,
     pub shadow_blur: u8,
+
+    /// Text and icon sizes, in points: the only font sizes the UI uses (`[size]` in theme files).
+    pub size: TypeScale,
+}
+
+/// The UI's type scale. Every label, field, button and icon takes one of these, so text of the
+/// same role has the same size everywhere. egui's own text styles are mapped onto it too
+/// ([`Theme::apply`]).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TypeScale {
+    /// Panel headers, card and dialog titles.
+    pub title: f32,
+    /// Names, fields, buttons, tabs, menus: most text.
+    pub body: f32,
+    /// Secondary text: addresses, notes, column headers, hints, errors under a field.
+    pub caption: f32,
+    /// Badges, status lines and upper-case section labels.
+    pub small: f32,
+    /// A glyph drawn as a badge on another icon.
+    pub icon_tiny: f32,
+    /// Carets, close crosses and icons beside caption text.
+    pub icon_small: f32,
+    /// Icons beside body text: panes, files, transfers, tab bar buttons.
+    pub icon: f32,
+    /// Tab icons and toolbar buttons.
+    pub icon_medium: f32,
+    /// Icon choices in the icon chooser.
+    pub icon_large: f32,
+}
+
+impl Default for TypeScale {
+    fn default() -> Self {
+        Self {
+            title: 16.0,
+            body: 13.0,
+            caption: 12.0,
+            small: 11.0,
+            icon_tiny: 9.0,
+            icon_small: 12.0,
+            icon: 14.0,
+            icon_medium: 16.0,
+            icon_large: 19.0,
+        }
+    }
 }
 
 impl Default for Theme {
@@ -145,6 +190,7 @@ impl Theme {
             radius_panel: 12,
             radius_widget: 8,
             shadow_blur: 18,
+            size: TypeScale::default(),
         }
     }
 
@@ -177,6 +223,7 @@ impl Theme {
             radius_panel: 12,
             radius_widget: 8,
             shadow_blur: 18,
+            size: TypeScale::default(),
         }
     }
 
@@ -254,6 +301,42 @@ impl Theme {
             .gamma_multiply(self.terminal_bg_opacity.clamp(0.0, 1.0))
     }
 
+    /// The UI font at the scale's `title` size (and so on below).
+    pub fn title_font(&self) -> FontId {
+        FontId::proportional(self.size.title)
+    }
+
+    pub fn body_font(&self) -> FontId {
+        FontId::proportional(self.size.body)
+    }
+
+    pub fn caption_font(&self) -> FontId {
+        FontId::proportional(self.size.caption)
+    }
+
+    pub fn small_font(&self) -> FontId {
+        FontId::proportional(self.size.small)
+    }
+
+    /// An icon glyph (the icon font sits in the proportional family) at `size`, one of the
+    /// scale's `icon_*` sizes.
+    pub fn icon_font(&self, size: f32) -> FontId {
+        FontId::proportional(size)
+    }
+
+    /// egui's own text styles on our scale: `.small()` text and small buttons are captions,
+    /// headings titles, monospace text body-sized.
+    fn text_styles(&self) -> std::collections::BTreeMap<TextStyle, FontId> {
+        [
+            (TextStyle::Small, self.caption_font()),
+            (TextStyle::Body, self.body_font()),
+            (TextStyle::Button, self.body_font()),
+            (TextStyle::Heading, self.title_font()),
+            (TextStyle::Monospace, FontId::monospace(self.size.body)),
+        ]
+        .into()
+    }
+
     pub fn panel_radius(&self) -> CornerRadius {
         CornerRadius::same(self.radius_panel)
     }
@@ -322,6 +405,9 @@ impl Theme {
         };
         ctx.set_theme(mode);
         ctx.set_visuals_of(mode, v);
+        // Sizes in both of egui's styles: they don't depend on light or dark.
+        let text_styles = self.text_styles();
+        ctx.all_styles_mut(|style| style.text_styles.clone_from(&text_styles));
         // The window's own light/dark mode (which tints the OS glass) is set by the app, which
         // has the window handle: see `backdrop::set_dark_mode`.
     }
@@ -485,6 +571,45 @@ mod tests {
         assert_eq!(ocean.text, Theme::glass_dark().text);
         assert!(reg.get("broken").is_none());
         assert_eq!(reg.names().count(), 5);
+    }
+
+    /// egui's own styles take the scale: `.small()` text (drop-downs, notes) is caption-sized,
+    /// not egui's 9 pt.
+    #[test]
+    fn egui_text_styles_follow_the_type_scale() {
+        let ctx = egui::Context::default();
+        let theme = Theme::glass_dark();
+        theme.apply(&ctx);
+        let styles = ctx.global_style().text_styles.clone();
+        let size = |s: TextStyle| styles[&s].size;
+        assert_eq!(size(TextStyle::Small), theme.size.caption);
+        assert_eq!(size(TextStyle::Body), theme.size.body);
+        assert_eq!(size(TextStyle::Button), theme.size.body);
+        assert_eq!(size(TextStyle::Heading), theme.size.title);
+        assert_eq!(
+            styles[&TextStyle::Monospace].family,
+            egui::FontFamily::Monospace
+        );
+        // Both of egui's styles, so a Windows light/dark switch keeps the sizes.
+        let light = ctx.style_of(egui::Theme::Light);
+        assert_eq!(
+            light.text_styles[&TextStyle::Small].size,
+            theme.size.caption
+        );
+    }
+
+    #[test]
+    fn a_theme_file_can_change_part_of_the_scale() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("big.toml"),
+            "name = \"big\"\n[size]\nbody = 15.0\n",
+        )
+        .unwrap();
+        let reg = ThemeRegistry::load(Some(dir.path()));
+        let big = reg.get("big").unwrap();
+        assert_eq!(big.size.body, 15.0);
+        assert_eq!(big.size.caption, TypeScale::default().caption);
     }
 
     #[test]

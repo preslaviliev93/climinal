@@ -129,9 +129,11 @@ pub(super) fn terminal_options(s: &Settings) -> widget::TerminalOptions {
     }
 }
 
-/// The fonts: egui's, the icons, the bundled terminal font and, ahead of it, the user's.
+/// The fonts: Windows' UI font ahead of egui's, the icons, the bundled terminal font and, ahead
+/// of it, the user's.
 pub(super) fn install_fonts(ctx: &egui::Context, user: Option<FontFaces>) {
     let mut fonts = egui::FontDefinitions::default();
+    fonts::install_ui_font(&mut fonts);
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     widget::install_fonts(&mut fonts);
     if let Some((regular, bold)) = user {

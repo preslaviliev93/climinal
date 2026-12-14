@@ -3,8 +3,7 @@
 //! drawn by the app; what the user does here comes back as [`PaneAction`]s.
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, StrokeKind,
-    Vec2,
+    self, Align2, Color32, CornerRadius, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
 use egui_phosphor::regular as icons;
 
@@ -102,7 +101,7 @@ pub fn header(
             r.center(),
             Align2::CENTER_CENTER,
             icon,
-            FontId::proportional(13.0),
+            theme.icon_font(theme.size.icon_small),
             if b.hovered() {
                 theme.text.color()
             } else {
@@ -145,7 +144,7 @@ pub fn header(
         let galley = ui.fonts_mut(|f| {
             f.layout_no_wrap(
                 format!("{} MultiExec", icons::BROADCAST),
-                FontId::proportional(11.0),
+                theme.small_font(),
                 theme.window_bg.color(),
             )
         });
@@ -173,7 +172,7 @@ pub fn header(
             let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
             p.image(
                 image,
-                Rect::from_center_size(icon_c, Vec2::splat(13.0)),
+                Rect::from_center_size(icon_c, Vec2::splat(theme.size.icon_small)),
                 uv,
                 Color32::WHITE,
             );
@@ -183,7 +182,7 @@ pub fn header(
                 icon_c,
                 Align2::CENTER_CENTER,
                 view.icon,
-                FontId::proportional(13.0),
+                theme.icon_font(theme.size.icon_small),
                 view.icon_color.unwrap_or(text_color),
             );
         }
@@ -194,7 +193,7 @@ pub fn header(
             Pos2::new(x, rect.center().y),
             Align2::LEFT_CENTER,
             icons::LOCK_SIMPLE_OPEN,
-            FontId::proportional(11.0),
+            theme.icon_font(theme.size.icon_small),
             theme.warning.color(),
         );
         x += 14.0;
@@ -218,7 +217,7 @@ pub fn header(
             wrap: egui::text::TextWrapping::truncate_at_width(title_rect.width().max(0.0)),
             ..egui::text::LayoutJob::simple_singleline(
                 view.title.to_owned(),
-                FontId::proportional(12.5),
+                theme.caption_font(),
                 text_color,
             )
         })

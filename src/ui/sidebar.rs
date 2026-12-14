@@ -132,7 +132,7 @@ pub fn suggestion_list(
         let name = elided(
             ui,
             b.name.clone(),
-            FontId::proportional(13.0),
+            theme.body_font(),
             theme.text.color(),
             room,
         );
@@ -144,7 +144,7 @@ pub fn suggestion_list(
         );
         let detail_room = room - name_w - 10.0;
         if detail_room >= 36.0 {
-            let small = FontId::proportional(12.0);
+            let small = theme.caption_font();
             let detail = elided(ui, address(b), small, theme.text_faint.color(), detail_room);
             ui.painter().galley(
                 Pos2::new(
@@ -384,7 +384,7 @@ fn show_header(
         Pos2::new(rect.left(), rect.center().y),
         egui::Align2::LEFT_CENTER,
         "Bookmarks",
-        FontId::proportional(15.0),
+        theme.title_font(),
         theme.text.color(),
     );
     let button = |ui: &mut egui::Ui, slot: usize, icon: &str, tip: &str, enabled: bool| {
@@ -394,7 +394,7 @@ fn show_header(
         );
         ui.put(
             r,
-            egui::Button::new(egui::RichText::new(icon).size(15.0)).frame(false),
+            egui::Button::new(egui::RichText::new(icon).size(theme.size.icon_medium)).frame(false),
         )
         .on_hover_text(tip)
         .clicked()
@@ -574,7 +574,7 @@ fn tree_row(
     }
     let mut x = rect.left() + 6.0 + depth as f32 * INDENT;
     let mid = rect.center().y;
-    let small = FontId::proportional(12.0);
+    let small = theme.caption_font();
     let (icon, icon_color, name, detail) = match row {
         Row::Folder {
             path, open, count, ..
@@ -620,7 +620,7 @@ fn tree_row(
     // The name comes first; the address gets what is left (and hides when that is too little).
     const GAP: f32 = 10.0;
     let room = (right - x).max(12.0);
-    let name_font = FontId::proportional(13.0);
+    let name_font = theme.body_font();
     let name_galley = elided(ui, name, name_font, theme.text.color(), room);
     let detail_room = room - name_galley.size().x - GAP;
     painter.galley(

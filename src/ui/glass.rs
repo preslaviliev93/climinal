@@ -1,8 +1,6 @@
 //! Glass components: panels, buttons and tabs drawn from [`Theme`] tokens.
 
-use eframe::egui::{
-    self, Align2, Color32, FontId, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Vec2,
-};
+use eframe::egui::{self, Align2, Color32, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Vec2};
 
 use super::theme::Theme;
 
@@ -48,7 +46,7 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 
 /// A glass button with an optional leading icon (Phosphor glyph). Hovering brightens and lifts it.
 pub fn button(ui: &mut egui::Ui, icon: Option<&str>, label: &str, theme: &Theme) -> Response {
-    let font = FontId::proportional(14.0);
+    let font = theme.body_font();
     let text = match icon {
         Some(i) if !label.is_empty() => format!("{i}  {label}"),
         Some(i) => i.to_owned(),
@@ -123,7 +121,7 @@ pub fn icon_button(ui: &mut egui::Ui, icon: &str, tooltip: &str, theme: &Theme) 
             rect.center(),
             Align2::CENTER_CENTER,
             icon,
-            FontId::proportional(16.0),
+            theme.icon_font(theme.size.icon_medium),
             color,
         );
     }
@@ -132,7 +130,7 @@ pub fn icon_button(ui: &mut egui::Ui, icon: &str, tooltip: &str, theme: &Theme) 
 
 /// A tab: icon + title, accent underline when active, hover highlight otherwise.
 pub fn tab(ui: &mut egui::Ui, icon: &str, title: &str, active: bool, theme: &Theme) -> Response {
-    let font = FontId::proportional(13.0);
+    let font = theme.body_font();
     let color = if active { theme.text } else { theme.text_dim }.color();
     let galley = ui
         .painter()
@@ -185,7 +183,7 @@ pub fn section_label(ui: &mut egui::Ui, text: &str, theme: &Theme) {
         rect.left_center(),
         Align2::LEFT_CENTER,
         text.to_uppercase(),
-        FontId::proportional(11.0),
+        theme.small_font(),
         theme.text_faint.color(),
     );
 }

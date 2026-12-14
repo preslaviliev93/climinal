@@ -306,7 +306,7 @@ pub(super) fn connect_overlay(
         ui.vertical_centered(|ui| {
             ui.label(
                 egui::RichText::new(format!("{}  {title}", egui_phosphor::regular::PLUGS))
-                    .size(18.0)
+                    .size(theme.size.title)
                     .color(theme.text.color()),
             );
             ui.add_space(4.0);

@@ -101,7 +101,7 @@ pub fn show(
             term.min + Vec2::new(12.0, 12.0),
             egui::Align2::LEFT_TOP,
             "deploy@web-1:~$ htop",
-            egui::FontId::monospace(14.0),
+            egui::FontId::monospace(theme.size.body),
             theme.terminal_fg.color(),
         );
     });

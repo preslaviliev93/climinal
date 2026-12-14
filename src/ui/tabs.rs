@@ -7,8 +7,8 @@
 //! The bar only draws and reports [`TabAction`]s; the app applies them to the workspace.
 
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, Event, FontId, Key, Pos2, Rect, Sense, Stroke, StrokeKind,
-    TextEdit, Vec2, text::LayoutJob,
+    self, Align2, Color32, CursorIcon, Event, Key, Pos2, Rect, Sense, Stroke, StrokeKind, TextEdit,
+    Vec2, text::LayoutJob,
 };
 use egui_phosphor::regular as icons;
 
@@ -288,7 +288,7 @@ pub fn show(
                 r.center(),
                 Align2::CENTER_CENTER,
                 icon,
-                FontId::proportional(13.0),
+                theme.icon_font(theme.size.icon),
                 color,
             );
             enabled && resp.clicked()
@@ -326,7 +326,7 @@ pub fn show(
         plus.center(),
         Align2::CENTER_CENTER,
         icons::PLUS,
-        FontId::proportional(16.0),
+        theme.icon_font(theme.size.icon_medium),
         theme
             .text_dim
             .color()
@@ -356,7 +356,7 @@ pub fn show(
         caret.center(),
         Align2::CENTER_CENTER,
         icons::CARET_DOWN,
-        FontId::proportional(11.0),
+        theme.icon_font(theme.size.icon_small),
         caret_color,
     );
     let caret_resp = caret_resp.on_hover_text("Open a shell");
@@ -462,7 +462,7 @@ fn paint_tab(
             icon_c,
             Align2::CENTER_CENTER,
             icons::BELL_RINGING,
-            FontId::proportional(15.0),
+            theme.icon_font(theme.size.icon_medium),
             theme.warning.color(),
         );
     } else if let Some(image) = tab.image {
@@ -474,7 +474,7 @@ fn paint_tab(
         };
         p.image(
             image,
-            Rect::from_center_size(icon_c, Vec2::splat(15.0)),
+            Rect::from_center_size(icon_c, Vec2::splat(theme.size.icon_medium)),
             uv,
             tint,
         );
@@ -488,7 +488,7 @@ fn paint_tab(
             icon_c,
             Align2::CENTER_CENTER,
             tab.icon,
-            FontId::proportional(15.0),
+            theme.icon_font(theme.size.icon_medium),
             color,
         );
     }
@@ -511,7 +511,7 @@ fn paint_tab(
             c,
             Align2::CENTER_CENTER,
             icons::LOCK_SIMPLE_OPEN,
-            FontId::proportional(9.0),
+            theme.icon_font(theme.size.icon_tiny),
             theme.warning.color(),
         );
     }
@@ -534,7 +534,7 @@ fn paint_tab(
             } else {
                 tab.title.to_owned()
             },
-            egui::TextFormat::simple(FontId::proportional(13.0), text_color),
+            egui::TextFormat::simple(theme.body_font(), text_color),
         );
         job.wrap = egui::text::TextWrapping {
             max_width: max_w,
@@ -564,7 +564,7 @@ fn paint_tab(
             c,
             Align2::CENTER_CENTER,
             icons::X,
-            FontId::proportional(12.0),
+            theme.icon_font(theme.size.icon_small),
             color,
         );
     }
@@ -590,7 +590,7 @@ fn rename_field(
         field,
         TextEdit::singleline(text)
             .id(egui::Id::unique(("climinal-tab-rename", tab.id)))
-            .font(FontId::proportional(13.0))
+            .font(egui::TextStyle::Body)
             .margin(Vec2::new(4.0, 2.0)),
     );
     if st.focus_rename {

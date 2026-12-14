@@ -203,25 +203,19 @@ fn job_row(ui: &mut egui::Ui, row: &Row<'_>, theme: &Theme) -> Option<TransferAc
         Pos2::new(rect.left() + 9.0, rect.top() + 14.0),
         egui::Align2::CENTER_CENTER,
         icon,
-        FontId::proportional(14.0),
+        theme.icon_font(theme.size.icon),
         color,
     );
     let text_left = rect.left() + 24.0;
     let width = (right - text_left - 4.0).max(10.0);
     let name = ui.painter().layout(
         job.spec.name(),
-        FontId::proportional(13.0),
+        theme.body_font(),
         theme.text.color(),
         f32::INFINITY,
     );
     let name = if name.size().x > width {
-        elide(
-            ui,
-            &job.spec.name(),
-            FontId::proportional(13.0),
-            theme,
-            width,
-        )
+        elide(ui, &job.spec.name(), theme.body_font(), theme, width)
     } else {
         name
     };
@@ -236,11 +230,8 @@ fn job_row(ui: &mut egui::Ui, row: &Row<'_>, theme: &Theme) -> Option<TransferAc
     } else {
         theme.text_faint.color()
     };
-    let mut job_text = egui::text::LayoutJob::simple_singleline(
-        status.clone(),
-        FontId::proportional(11.0),
-        status_color,
-    );
+    let mut job_text =
+        egui::text::LayoutJob::simple_singleline(status.clone(), theme.small_font(), status_color);
     job_text.wrap = egui::text::TextWrapping::truncate_at_width(rect.right() - text_left - 4.0);
     let galley = ui.painter().layout_job(job_text);
     let status_rect = Rect::from_min_size(Pos2::new(text_left, rect.top() + 21.0), galley.size());

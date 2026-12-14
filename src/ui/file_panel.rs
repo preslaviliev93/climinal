@@ -414,7 +414,7 @@ pub fn show(
             ui.set_height(28.0);
             ui.label(
                 egui::RichText::new(format!("{}  Files", ph::FOLDER_SIMPLE))
-                    .size(15.0)
+                    .size(theme.size.title)
                     .color(theme.text.color()),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -700,7 +700,7 @@ pub fn show(
 fn header_row(ui: &mut egui::Ui, browser: &mut Browser, cols: [f32; 4], theme: &Theme) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
     let painter = ui.painter_at(rect);
-    let font = FontId::proportional(12.0);
+    let font = theme.caption_font();
     let mut right = rect.right() - 4.0;
     let mut cells = Vec::new();
     for (key, label, w) in [
@@ -804,10 +804,10 @@ fn list_row(
         Pos2::new(rect.left() + 12.0, mid),
         egui::Align2::CENTER_CENTER,
         icon,
-        FontId::proportional(14.0),
+        theme.icon_font(theme.size.icon),
         icon_color,
     );
-    let small = FontId::proportional(12.0);
+    let small = theme.caption_font();
     let mut right = rect.right() - 4.0;
     let owner = e.owner.as_deref().unwrap_or_default();
     for (text, w, align_right) in [
@@ -840,7 +840,7 @@ fn list_row(
     let galley = elided(
         ui,
         &e.name,
-        FontId::proportional(13.0),
+        theme.body_font(),
         theme.text.color(),
         (right - name_left - 6.0).max(10.0),
     );

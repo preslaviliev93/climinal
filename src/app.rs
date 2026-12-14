@@ -1712,7 +1712,7 @@ fn disconnected_overlay(
         ui.vertical_centered(|ui| {
             ui.label(
                 egui::RichText::new(format!("{}  Disconnected", egui_phosphor::regular::PLUGS))
-                    .size(18.0)
+                    .size(theme.size.title)
                     .color(theme.danger.color()),
             );
             ui.add_space(4.0);
@@ -1737,12 +1737,9 @@ fn disconnected_overlay(
 fn banner(ui: &egui::Ui, rect: Rect, msg: &str, color: egui::Color32, theme: &Theme) {
     // Long messages (paths) wrap instead of running off the window.
     let wrap = (rect.width() - 48.0).max(120.0);
-    let galley = ui.painter().layout(
-        msg.to_owned(),
-        egui::FontId::proportional(13.0),
-        color,
-        wrap,
-    );
+    let galley = ui
+        .painter()
+        .layout(msg.to_owned(), theme.body_font(), color, wrap);
     let size = galley.size() + Vec2::new(24.0, 12.0);
     let pill = Rect::from_center_size(
         Pos2::new(rect.center().x, rect.bottom() - 16.0 - size.y / 2.0),
