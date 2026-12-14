@@ -320,6 +320,7 @@ impl TerminalView {
             theme.panel_radius(),
             theme.terminal_background_for(scheme.background),
         );
+        crate::ui::glass::edge(&painter, rect, theme);
         let (lines, cursor) = snapshot(session, scheme);
         let selection_fill = theme.accent.color().gamma_multiply(0.35);
 

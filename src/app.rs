@@ -1455,6 +1455,7 @@ impl App {
         if self.workspace.active().is_none() {
             ui.painter()
                 .rect_filled(rect, theme.panel_radius(), theme.terminal_background());
+            glass::edge(ui.painter(), rect, theme);
             let open = ui
                 .scope_builder(
                     egui::UiBuilder::new().max_rect(Rect::from_center_size(

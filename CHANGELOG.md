@@ -9,6 +9,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 - The interface uses Windows' own font, Segoe UI Variable (Segoe UI on Windows 10), instead of the font bundled with the UI toolkit (T10.1).
 - One set of text sizes across the interface: titles, body text, captions and badges each have one size everywhere. Small text that was drawn at 9 pt, such as the SSH key choice in the sidebar and the bookmark editor, now matches the fields around it. Theme files can change the sizes in a `[size]` table (T10.1).
+- New colours for the glass themes: neutral graphite (dark) and warm white (light) with a teal accent, instead of the bluish tints. The glass shows more of the colours behind the window, and all text, including captions, hints and status colours, stays readable even with a bright white window behind a dark window, or a black one behind a light window. Terminal panes get the same glass edge as the side panels, and the default terminal colours follow the new palette (T10.3).
 
 ## [1.0.1] - 2026-12-14
 

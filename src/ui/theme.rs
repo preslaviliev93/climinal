@@ -161,31 +161,35 @@ impl Default for Theme {
 }
 
 impl Theme {
+    // The colours are neutral graphite (dark) and warm white (light), with a teal accent. Every
+    // text colour stays at least 4.5:1 on panels, dialogs and the bare glass even with a white
+    // window (dark themes) or a black one (light themes) behind the glass: see
+    // `text_is_readable_on_every_ground` and the measured Acrylic values there.
     pub fn glass_dark() -> Self {
         Self {
             name: "glass-dark".into(),
             dark: true,
             glass: true,
-            window_bg: Hex::rgb(14, 18, 28),
-            glass_tint: Hex::rgba(8, 12, 22, 90),
+            window_bg: Hex::rgb(24, 24, 27),
+            glass_tint: Hex::rgba(20, 20, 22, 110),
             panel_fill: Hex::rgba(255, 255, 255, 14),
             panel_rim: Hex::rgba(255, 255, 255, 30),
-            panel_highlight: Hex::rgba(255, 255, 255, 70),
+            panel_highlight: Hex::rgba(255, 255, 255, 80),
             panel_shadow: Hex::rgba(0, 0, 0, 70),
-            dialog_fill: Hex::rgba(22, 27, 40, 235),
+            dialog_fill: Hex::rgba(34, 34, 38, 240),
             widget_fill: Hex::rgba(255, 255, 255, 16),
             widget_hover: Hex::rgba(255, 255, 255, 30),
-            widget_active: Hex::rgba(255, 255, 255, 46),
+            widget_active: Hex::rgba(255, 255, 255, 40),
             widget_rim: Hex::rgba(255, 255, 255, 34),
-            text: Hex::rgb(232, 238, 252),
-            text_dim: Hex::rgb(154, 167, 194),
-            text_faint: Hex::rgb(102, 114, 140),
-            accent: Hex::rgb(94, 200, 255),
-            success: Hex::rgb(79, 224, 165),
-            warning: Hex::rgb(255, 201, 94),
-            danger: Hex::rgb(255, 107, 107),
-            terminal_bg: Hex::rgb(10, 12, 18),
-            terminal_fg: Hex::rgb(222, 228, 240),
+            text: Hex::rgb(242, 242, 245),
+            text_dim: Hex::rgb(222, 222, 228),
+            text_faint: Hex::rgb(214, 214, 222),
+            accent: Hex::rgb(104, 236, 216),
+            success: Hex::rgb(110, 238, 188),
+            warning: Hex::rgb(255, 210, 120),
+            danger: Hex::rgb(255, 198, 198),
+            terminal_bg: Hex::rgb(14, 14, 16),
+            terminal_fg: Hex::rgb(228, 228, 232),
             terminal_bg_opacity: 0.80,
             radius_panel: 12,
             radius_widget: 8,
@@ -199,26 +203,26 @@ impl Theme {
             name: "glass-light".into(),
             dark: false,
             glass: true,
-            window_bg: Hex::rgb(238, 242, 248),
-            glass_tint: Hex::rgba(250, 252, 255, 110),
+            window_bg: Hex::rgb(243, 242, 240),
+            glass_tint: Hex::rgba(250, 249, 247, 110),
             panel_fill: Hex::rgba(255, 255, 255, 110),
             panel_rim: Hex::rgba(255, 255, 255, 160),
             panel_highlight: Hex::rgba(255, 255, 255, 230),
-            panel_shadow: Hex::rgba(20, 30, 60, 40),
-            dialog_fill: Hex::rgba(248, 250, 253, 240),
+            panel_shadow: Hex::rgba(0, 0, 0, 40),
+            dialog_fill: Hex::rgba(250, 250, 249, 242),
             widget_fill: Hex::rgba(255, 255, 255, 120),
             widget_hover: Hex::rgba(255, 255, 255, 180),
-            widget_active: Hex::rgba(220, 230, 245, 220),
-            widget_rim: Hex::rgba(30, 50, 90, 40),
-            text: Hex::rgb(22, 28, 40),
-            text_dim: Hex::rgb(78, 90, 112),
-            text_faint: Hex::rgb(130, 140, 160),
-            accent: Hex::rgb(0, 120, 212),
-            success: Hex::rgb(16, 150, 100),
-            warning: Hex::rgb(196, 128, 0),
-            danger: Hex::rgb(205, 45, 45),
-            terminal_bg: Hex::rgb(252, 253, 255),
-            terminal_fg: Hex::rgb(30, 36, 48),
+            widget_active: Hex::rgba(232, 232, 234, 220),
+            widget_rim: Hex::rgba(0, 0, 0, 34),
+            text: Hex::rgb(28, 28, 30),
+            text_dim: Hex::rgb(62, 62, 68),
+            text_faint: Hex::rgb(70, 70, 76),
+            accent: Hex::rgb(4, 80, 70),
+            success: Hex::rgb(4, 80, 52),
+            warning: Hex::rgb(98, 58, 0),
+            danger: Hex::rgb(140, 16, 28),
+            terminal_bg: Hex::rgb(253, 253, 252),
+            terminal_fg: Hex::rgb(32, 32, 36),
             terminal_bg_opacity: 0.85,
             radius_panel: 12,
             radius_widget: 8,
@@ -231,14 +235,14 @@ impl Theme {
         Self {
             name: "solid-dark".into(),
             glass: false,
-            panel_fill: Hex::rgb(24, 29, 41),
-            panel_rim: Hex::rgb(40, 47, 63),
-            panel_highlight: Hex::rgb(52, 60, 78),
-            dialog_fill: Hex::rgb(26, 31, 44),
-            widget_fill: Hex::rgb(34, 40, 55),
-            widget_hover: Hex::rgb(44, 52, 70),
-            widget_active: Hex::rgb(56, 66, 88),
-            widget_rim: Hex::rgb(52, 60, 78),
+            panel_fill: Hex::rgb(30, 30, 33),
+            panel_rim: Hex::rgb(46, 46, 50),
+            panel_highlight: Hex::rgb(58, 58, 63),
+            dialog_fill: Hex::rgb(32, 32, 36),
+            widget_fill: Hex::rgb(40, 40, 44),
+            widget_hover: Hex::rgb(50, 50, 55),
+            widget_active: Hex::rgb(62, 62, 68),
+            widget_rim: Hex::rgb(58, 58, 63),
             terminal_bg_opacity: 1.0,
             ..Self::glass_dark()
         }
@@ -248,19 +252,18 @@ impl Theme {
         Self {
             name: "solid-light".into(),
             glass: false,
-            panel_fill: Hex::rgb(250, 251, 253),
-            panel_rim: Hex::rgb(216, 222, 232),
+            panel_fill: Hex::rgb(251, 250, 248),
+            panel_rim: Hex::rgb(222, 221, 218),
             panel_highlight: Hex::rgb(255, 255, 255),
             dialog_fill: Hex::rgb(255, 255, 255),
-            widget_fill: Hex::rgb(240, 243, 248),
-            widget_hover: Hex::rgb(228, 233, 241),
-            widget_active: Hex::rgb(214, 222, 234),
-            widget_rim: Hex::rgb(205, 212, 224),
+            widget_fill: Hex::rgb(242, 241, 239),
+            widget_hover: Hex::rgb(232, 231, 228),
+            widget_active: Hex::rgb(220, 219, 216),
+            widget_rim: Hex::rgb(208, 207, 204),
             terminal_bg_opacity: 1.0,
             ..Self::glass_light()
         }
     }
-
     pub fn builtin() -> Vec<Theme> {
         vec![
             Self::glass_dark(),
@@ -537,8 +540,10 @@ mod tests {
         let clear = base.clone().adjusted(0.0, Some(0.4));
         assert_eq!(clear.glass_tint.0.a(), 0);
         assert!((clear.terminal_bg_opacity - 0.4).abs() < f32::EPSILON);
+        let half = base.clone().adjusted(0.5, None);
+        assert_eq!(half.glass_tint.0.a(), 55);
         let dense = base.clone().adjusted(2.0, None);
-        assert_eq!(dense.glass_tint.0.a(), 180);
+        assert_eq!(dense.glass_tint.0.a(), 220, "twice the tint");
         assert_eq!(dense.terminal_bg_opacity, base.terminal_bg_opacity);
         assert_eq!(base.clone().adjusted(1.0, None), base);
         // A solid theme is opaque whatever the settings say.
@@ -571,6 +576,119 @@ mod tests {
         assert_eq!(ocean.text, Theme::glass_dark().text);
         assert!(reg.get("broken").is_none());
         assert_eq!(reg.names().count(), 5);
+    }
+
+    /// What Windows 11's Acrylic shows under the window's own tint, from screen captures of
+    /// climinal over a black and over a white full-screen window (2026-12-14, build 26300; the
+    /// tint worked back out of the captured title bar). Grey levels: dark Acrylic, light Acrylic.
+    const DARK_ACRYLIC: [f32; 2] = [54.0, 146.0];
+    const LIGHT_ACRYLIC: [f32; 2] = [136.0, 227.0];
+
+    /// `top` (premultiplied, as egui blends) over an opaque `bottom`.
+    fn over(top: Color32, bottom: [f32; 3]) -> [f32; 3] {
+        let a = f32::from(top.a()) / 255.0;
+        let t = [top.r(), top.g(), top.b()].map(f32::from);
+        [0, 1, 2].map(|i| t[i] + bottom[i] * (1.0 - a))
+    }
+
+    fn contrast(a: [f32; 3], b: [f32; 3]) -> f32 {
+        let lum = |c: [f32; 3]| {
+            let lin = c.map(|v| {
+                let v = v / 255.0;
+                if v <= 0.039_28 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    fn rgb(h: Hex) -> [f32; 3] {
+        let [r, g, b, _] = h.0.to_srgba_unmultiplied();
+        [r, g, b].map(f32::from)
+    }
+
+    /// Every text colour is at least 4.5:1 wherever it is drawn: the bare glass (title bar),
+    /// panels (over their own shadow, as drawn) and dialogs; text also on every button and field
+    /// fill, and dim text (placeholders) on a resting field. Hovered and pressed widgets draw
+    /// `text`. Glass themes are checked with the brightest and darkest Acrylic behind them.
+    #[test]
+    fn text_is_readable_on_every_ground() {
+        for t in Theme::builtin() {
+            let backdrops: Vec<[f32; 3]> = match (t.glass, t.dark) {
+                (true, true) => DARK_ACRYLIC.iter().map(|&v| [v; 3]).collect(),
+                (true, false) => LIGHT_ACRYLIC.iter().map(|&v| [v; 3]).collect(),
+                (false, _) => vec![rgb(t.window_bg)],
+            };
+            for backdrop in backdrops {
+                let chrome = if t.glass {
+                    over(t.glass_tint.color(), backdrop)
+                } else {
+                    backdrop
+                };
+                let panel = over(t.panel_fill.color(), over(t.panel_shadow.color(), chrome));
+                let dialog = over(t.dialog_fill.color(), chrome);
+                let grounds = [("glass", chrome), ("panel", panel), ("dialog", dialog)];
+                let widgets = [
+                    ("widget", t.widget_fill),
+                    ("hovered widget", t.widget_hover),
+                    ("pressed widget", t.widget_active),
+                ]
+                .map(|(name, fill)| (name, over(fill.color(), panel)));
+                let texts = [
+                    ("text", t.text, 3),
+                    ("text_dim", t.text_dim, 1),
+                    ("text_faint", t.text_faint, 0),
+                    ("accent", t.accent, 0),
+                    ("success", t.success, 0),
+                    ("warning", t.warning, 0),
+                    ("danger", t.danger, 0),
+                ];
+                for (name, colour, on_widgets) in texts {
+                    let extra = &widgets[..on_widgets];
+                    for (ground, bg) in grounds.iter().chain(extra) {
+                        let r = contrast(rgb(colour), *bg);
+                        assert!(
+                            r >= 4.5,
+                            "{}: {name} on {ground} over {backdrop:?} is {r:.2}:1",
+                            t.name
+                        );
+                    }
+                }
+                let term = over(t.terminal_background(), chrome);
+                assert!(contrast(rgb(t.terminal_fg), term) >= 7.0, "{}", t.name);
+            }
+        }
+    }
+
+    /// The tokens stay neutral: no colour of the window, panels, dialogs or terminal leans
+    /// blue (the owner's choice, T10.3). Accent and status colours are exempt.
+    #[test]
+    fn surfaces_are_neutral_not_navy() {
+        for t in Theme::builtin() {
+            for (name, h) in [
+                ("window_bg", t.window_bg),
+                ("glass_tint", t.glass_tint),
+                ("dialog_fill", t.dialog_fill),
+                ("panel_fill", t.panel_fill),
+                ("terminal_bg", t.terminal_bg),
+                ("text", t.text),
+                ("text_dim", t.text_dim),
+                ("text_faint", t.text_faint),
+            ] {
+                let [r, g, b] = rgb(h);
+                assert!(
+                    b - r.min(g) <= 8.0,
+                    "{}: {name} {:?} leans blue",
+                    t.name,
+                    rgb(h)
+                );
+            }
+        }
     }
 
     /// egui's own styles take the scale: `.small()` text (drop-downs, notes) is caption-sized,

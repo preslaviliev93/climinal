@@ -27,6 +27,24 @@ pub fn panel(painter: &egui::Painter, rect: Rect, theme: &Theme) {
     );
 }
 
+/// The glass edge of a surface that has its own fill (a terminal): the panel rim and the specular
+/// top line, so it reads as the same glass as the panels around it.
+pub fn edge(painter: &egui::Painter, rect: Rect, theme: &Theme) {
+    let r = theme.panel_radius();
+    painter.rect_stroke(
+        rect,
+        r,
+        Stroke::new(1.0, theme.panel_rim.color()),
+        StrokeKind::Inside,
+    );
+    specular_edge(
+        painter,
+        rect,
+        f32::from(theme.radius_panel),
+        theme.panel_highlight.color().gamma_multiply(0.6),
+    );
+}
+
 /// The light-catching line along the top of a glass surface, inset from the rounded corners.
 fn specular_edge(painter: &egui::Painter, rect: Rect, radius: f32, color: Color32) {
     let y = rect.top() + 0.5;
