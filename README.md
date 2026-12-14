@@ -233,13 +233,10 @@ Bug reports and ideas are welcome in [Issues](https://github.com/preslaviliev93/
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
+Releases are not code-signed yet, so Windows SmartScreen asks you to confirm before the setup runs.
+Check the download against `SHA256SUMS.txt` in the release. When signing is added, these rules apply:
 
-Signing starts once climinal's application to SignPath Foundation is approved; until then releases
-are unsigned.
-
-- **What is signed:** only files built from this repository by the
+- **What gets signed:** only files built from this repository by the
   [Release workflow](.github/workflows/release.yml) on GitHub Actions: `climinal.exe`,
   `telnet.exe`, the setup and its uninstaller. Each release is built from its version tag, and every
   signing request is approved by hand.
