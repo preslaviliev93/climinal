@@ -24,6 +24,7 @@ use crate::transfer::scp::ScpFs;
 use crate::transfer::sftp::SftpFs;
 use crate::transfer::{Entry, FsError, FsErrorKind, RemoteFs};
 use crate::transport::ssh::Connection;
+use crate::ui::dialog::{self, Dialog, Part};
 use crate::ui::file_ops::{self, Kind, OpDialog, Outcome};
 use crate::ui::file_panel::{self, Browser, EntryOp, PanelAction, Status};
 use crate::ui::theme::Theme;
@@ -990,49 +991,72 @@ impl App {
         let cut = path.rfind(['/', '\\']).map_or(0, |i| i + 1);
         let (dir, file) = path.split_at(cut);
         let mut decision: Option<Option<Choice>> = None;
-        egui::Modal::new(egui::Id::unique("climinal-transfer-conflict")).show(ctx, |ui| {
-            ui.set_width(440.0);
-            ui.heading(format!("\u{201c}{file}\u{201d} already exists"));
-            ui.label(
-                egui::RichText::new(format!("in {dir}"))
-                    .monospace()
-                    .color(theme.text_dim.color()),
-            );
-            ui.label(
-                egui::RichText::new(format!("Transfer: {}", q.name))
-                    .small()
-                    .color(theme.text_faint.color()),
-            );
-            ui.add_space(6.0);
-            if q.many {
-                ui.checkbox(
-                    &mut q.all,
-                    "Do the same for the other files of this transfer",
-                );
-                ui.add_space(4.0);
+        let shown = Dialog::new(
+            "transfer-conflict",
+            format!("\u{201c}{file}\u{201d} already exists"),
+            theme,
+        )
+        .width(460.0)
+        .subtitle(format!("in {dir}"))
+        .icon(dialog::glyph(
+            egui_phosphor::regular::COPY,
+            theme.warning.color(),
+            theme,
+        ))
+        .show(ctx, |ui, part| match part {
+            Part::Body => {
+                dialog::note(ui, format!("Transfer: {}", q.name), theme);
+                if q.many {
+                    dialog::toggle_row(
+                        ui,
+                        &mut q.all,
+                        "Do the same for the other files of this transfer",
+                        "",
+                        theme,
+                    );
+                }
             }
-            let (enter, esc) = ui.input(|i| {
-                (
-                    i.key_pressed(egui::Key::Enter),
-                    i.key_pressed(egui::Key::Escape),
+            Part::Footer => {
+                if dialog::button(
+                    ui,
+                    None,
+                    "Cancel the transfer",
+                    dialog::Kind::Normal,
+                    true,
+                    theme,
                 )
-            });
-            ui.horizontal(|ui| {
-                // Enter keeps both: nothing is lost. Escape skips this file.
-                if ui.button("Keep both").clicked() || enter {
-                    decision = Some(Some(Choice::Rename));
-                }
-                if ui.button("Overwrite").clicked() {
-                    decision = Some(Some(Choice::Overwrite));
-                }
-                if ui.button("Skip").clicked() || esc {
-                    decision = Some(Some(Choice::Skip));
-                }
-                if ui.button("Cancel the transfer").clicked() {
+                .clicked()
+                {
                     decision = Some(None);
                 }
-            });
+                if dialog::button(ui, None, "Overwrite", dialog::Kind::Danger, true, theme)
+                    .clicked()
+                {
+                    decision = Some(Some(Choice::Overwrite));
+                }
+                // Enter keeps both: nothing is lost. Escape skips this file.
+                let a = dialog::actions(
+                    ui,
+                    Some("Skip"),
+                    "Keep both",
+                    dialog::Kind::Primary,
+                    true,
+                    theme,
+                );
+                if a.cancel {
+                    decision = Some(Some(Choice::Skip));
+                }
+                if a.primary {
+                    decision = Some(Some(Choice::Rename));
+                }
+            }
         });
+        if shown.enter {
+            decision = Some(Some(Choice::Rename));
+        }
+        if shown.close {
+            decision = Some(Some(Choice::Skip));
+        }
         if let Some(choice) = decision
             && let Some(q) = self.files.question.take()
         {

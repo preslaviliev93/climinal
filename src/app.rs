@@ -32,6 +32,7 @@ use crate::transport::ssh_auth::{AuthMethod, AuthOptions, KeySpec};
 use crate::transport::telnet::{self, TelnetTarget};
 use crate::transport::{AuthPrompt, HostKeyDecision, HostKeyPrompt, Prompt};
 use crate::ui::backdrop::{self, Backdrop};
+use crate::ui::dialog::{self, Dialog, Kind, Part};
 use crate::ui::key_manager::KeyManager;
 use crate::ui::key_picker;
 use crate::ui::sidebar::{self, Sidebar};
@@ -927,38 +928,59 @@ impl App {
         });
     }
 
-    fn about_dialog(&mut self, ctx: &egui::Context) {
-        let mut open = self.show_about;
-        egui::Window::new("About climinal")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.heading(format!("climinal {}", version::VERSION));
-                ui.label("Lightweight terminal, SSH and Telnet client.");
-                ui.add_space(8.0);
-                let backdrop = self.backdrop.label();
-                egui::Grid::new("about_grid").num_columns(2).show(ui, |ui| {
-                    ui.label("Version");
-                    ui.monospace(version::VERSION);
-                    ui.end_row();
-                    ui.label("Commit");
-                    ui.monospace(version::COMMIT);
-                    ui.end_row();
-                    ui.label("Built");
-                    ui.monospace(version::BUILD_DATE);
-                    ui.end_row();
-                    ui.label("Window");
-                    ui.monospace(backdrop);
-                    ui.end_row();
-                });
-                ui.add_space(8.0);
-                if ui.button("Copy version info").clicked() {
-                    ui.ctx().copy_text(version::long());
+    fn about_dialog(&mut self, ctx: &egui::Context, theme: &Theme) {
+        if !self.show_about {
+            return;
+        }
+        let backdrop = self.backdrop.label();
+        let mut clicked = dialog::Actions::default();
+        let shown = Dialog::new("about", format!("climinal {}", version::VERSION), theme)
+            .width(380.0)
+            .subtitle("Lightweight terminal, SSH and Telnet client.")
+            .icon(dialog::glyph(
+                egui_phosphor::regular::TERMINAL_WINDOW,
+                theme.accent.color(),
+                theme,
+            ))
+            .show(ctx, |ui, part| match part {
+                Part::Body => {
+                    egui::Grid::new("about_grid")
+                        .num_columns(2)
+                        .spacing([16.0, 6.0])
+                        .show(ui, |ui| {
+                            for (name, value) in [
+                                ("Version", version::VERSION),
+                                ("Commit", version::COMMIT),
+                                ("Built", version::BUILD_DATE),
+                                ("Window", backdrop),
+                            ] {
+                                ui.label(
+                                    egui::RichText::new(name).color(theme.dialog_text_dim.color()),
+                                );
+                                ui.monospace(value);
+                                ui.end_row();
+                            }
+                        });
+                }
+                Part::Footer => {
+                    if dialog::button(
+                        ui,
+                        Some(egui_phosphor::regular::COPY),
+                        "Copy version info",
+                        Kind::Normal,
+                        true,
+                        theme,
+                    )
+                    .clicked()
+                    {
+                        ui.ctx().copy_text(version::long());
+                    }
+                    clicked = dialog::actions(ui, None, "Close", Kind::Primary, true, theme);
                 }
             });
-        self.show_about = open;
+        if clicked.primary || shown.close || shown.enter {
+            self.show_about = false;
+        }
     }
 }
 
@@ -1371,7 +1393,7 @@ impl App {
         }
     }
 
-    fn close_confirmation(&mut self, ctx: &egui::Context) {
+    fn close_confirmation(&mut self, ctx: &egui::Context, theme: &Theme) {
         let Some(req) = self.close_request.as_mut() else {
             return;
         };
@@ -1397,23 +1419,37 @@ impl App {
             } => ("Close this pane?".to_owned(), programs, dont_ask),
         };
         let list = programs.join(", ");
-        let mut decision = None;
-        egui::Modal::new(egui::Id::unique("climinal-close-confirm")).show(ctx, |ui| {
-            ui.set_max_width(420.0);
-            ui.heading(heading);
-            ui.label(format!("Still running: {list}. Closing will end it."));
-            ui.add_space(6.0);
-            ui.checkbox(dont_ask, "Don't ask again");
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    decision = Some(true);
+        let quit = heading.starts_with("Quit");
+        let mut clicked = dialog::Actions::default();
+        let shown = Dialog::new("close-confirm", heading, theme)
+            .width(400.0)
+            .icon(dialog::glyph(
+                egui_phosphor::regular::WARNING,
+                theme.warning.color(),
+                theme,
+            ))
+            .show(ctx, |ui, part| match part {
+                Part::Body => {
+                    dialog::note(
+                        ui,
+                        format!("Still running: {list}. Closing will end it."),
+                        theme,
+                    );
+                    dialog::toggle_row(ui, dont_ask, "Don't ask again", "", theme);
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    decision = Some(false);
+                Part::Footer => {
+                    let primary = if quit { "Quit" } else { "Close" };
+                    clicked =
+                        dialog::actions(ui, Some("Cancel"), primary, Kind::Primary, true, theme);
                 }
             });
-        });
+        let decision = if clicked.primary || shown.enter {
+            Some(true)
+        } else if clicked.cancel || shown.close {
+            Some(false)
+        } else {
+            None
+        };
         let Some(confirmed) = decision else {
             return;
         };
@@ -1509,39 +1545,48 @@ fn login_dialog(
     focused: &mut bool,
     theme: &Theme,
 ) -> bool {
-    let mut decision = None;
-    egui::Modal::new(egui::Id::unique("climinal-login")).show(ctx, |ui| {
-        ui.set_width(360.0);
-        ui.heading(&prompt.title);
-        if !prompt.instructions.is_empty() {
-            ui.label(&prompt.instructions);
-        }
-        if let Some(e) = &prompt.error {
-            ui.colored_label(theme.danger.color(), e);
-        }
-        ui.add_space(6.0);
-        for (i, field) in prompt.fields.iter().enumerate() {
-            ui.label(&field.label);
-            let edit = egui::TextEdit::singleline(&mut *answers[i])
-                .password(!field.echo)
-                .desired_width(f32::INFINITY);
-            let response = ui.add(edit);
-            if i == 0 && !*focused {
-                response.request_focus();
-                *focused = true;
+    let mut clicked = dialog::Actions::default();
+    let [ok, cancel] = prompt.buttons;
+    let shown = Dialog::new("login", prompt.title.as_str(), theme)
+        .width(360.0)
+        .icon(dialog::glyph(
+            egui_phosphor::regular::KEY,
+            theme.accent.color(),
+            theme,
+        ))
+        .show(ctx, |ui, part| match part {
+            Part::Body => {
+                if !prompt.instructions.is_empty() {
+                    dialog::note(ui, prompt.instructions.as_str(), theme);
+                }
+                if let Some(e) = &prompt.error {
+                    dialog::error(ui, e.as_str(), theme);
+                }
+                for (i, field) in prompt.fields.iter().enumerate() {
+                    let response = dialog::labeled(ui, &field.label, theme, |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut *answers[i])
+                                .password(!field.echo)
+                                .desired_width(f32::INFINITY),
+                        )
+                    });
+                    if i == 0 && !*focused {
+                        response.request_focus();
+                        *focused = true;
+                    }
+                }
             }
-        }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let [ok, cancel] = prompt.buttons;
-            if ui.button(ok).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                decision = Some(true);
-            }
-            if ui.button(cancel).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                decision = Some(false);
+            Part::Footer => {
+                clicked = dialog::actions(ui, Some(cancel), ok, Kind::Primary, true, theme);
             }
         });
-    });
+    let decision = if clicked.primary || shown.enter {
+        Some(true)
+    } else if clicked.cancel || shown.close {
+        Some(false)
+    } else {
+        None
+    };
     let Some(log_in) = decision else {
         return false;
     };
@@ -1553,63 +1598,83 @@ fn login_dialog(
 fn host_key_dialog(ctx: &egui::Context, prompt: &Arc<HostKeyPrompt>, theme: &Theme) -> bool {
     let mut decision = None;
     let changed = prompt.changed.as_ref();
-    egui::Modal::new(egui::Id::unique("climinal-host-key")).show(ctx, |ui| {
-        ui.set_width(460.0);
-        if let Some(saved) = changed {
-            ui.heading(
-                egui::RichText::new(format!("The host key of {} has changed!", prompt.host))
-                    .color(theme.danger.color()),
-            );
-            ui.label(format!(
-                "It doesn't match the key saved in {} (line {}). Someone may be intercepting \
-                 the connection, or the server was reinstalled. Only continue if you know why \
-                 the key changed.",
-                saved.file.display(),
-                saved.line
-            ));
-        } else {
-            ui.heading(format!("New host: {}", prompt.host));
-            ui.label(
-                "climinal hasn't seen this server before. Compare the fingerprint with the one \
-                 from the server's administrator (ssh-keygen -lf on the server) before trusting it.",
-            );
-            if !prompt.other_types.is_empty() {
-                ui.label(format!(
-                    "A key of another type ({}) is saved for this host.",
-                    prompt.other_types.join(", ")
-                ));
-            }
-        }
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new(format!("{} key fingerprint", prompt.key_type)).small());
-        ui.add(egui::Label::new(egui::RichText::new(&prompt.fingerprint).monospace()).selectable(true));
-        ui.add_space(8.0);
-        let (enter, esc) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
-        ui.horizontal(|ui| {
-            if changed.is_some() {
-                // Default: don't connect.
-                if ui.button("Don't connect").clicked() || enter || esc {
-                    decision = Some(HostKeyDecision::Reject);
-                }
-                if ui.button("Connect once").clicked() {
-                    decision = Some(HostKeyDecision::AcceptOnce);
-                }
-                if ui.button("Replace the saved key").clicked() {
-                    decision = Some(HostKeyDecision::AcceptAndSave);
-                }
-            } else {
-                if ui.button("Trust and save").clicked() || enter {
-                    decision = Some(HostKeyDecision::AcceptAndSave);
-                }
-                if ui.button("Trust once").clicked() {
-                    decision = Some(HostKeyDecision::AcceptOnce);
-                }
-                if ui.button("Cancel").clicked() || esc {
-                    decision = Some(HostKeyDecision::Reject);
+    let (title, icon) = match changed {
+        Some(_) => (
+            format!("The host key of {} has changed!", prompt.host),
+            dialog::glyph(
+                egui_phosphor::regular::SHIELD_WARNING,
+                theme.danger.color(),
+                theme,
+            ),
+        ),
+        None => (
+            format!("New host: {}", prompt.host),
+            dialog::glyph(
+                egui_phosphor::regular::SHIELD_CHECK,
+                theme.accent.color(),
+                theme,
+            ),
+        ),
+    };
+    let shown = Dialog::new("host-key", title, theme)
+        .width(460.0)
+        .danger(changed.is_some())
+        .icon(icon)
+        .show(ctx, |ui, part| match part {
+            Part::Body => host_key_body(ui, prompt, theme),
+            Part::Footer => {
+                if changed.is_some() {
+                    if dialog::button(ui, None, "Replace the saved key", Kind::Danger, true, theme)
+                        .clicked()
+                    {
+                        decision = Some(HostKeyDecision::AcceptAndSave);
+                    }
+                    // Default: don't connect.
+                    let a = dialog::actions(
+                        ui,
+                        Some("Connect once"),
+                        "Don't connect",
+                        Kind::Primary,
+                        true,
+                        theme,
+                    );
+                    if a.cancel {
+                        decision = Some(HostKeyDecision::AcceptOnce);
+                    }
+                    if a.primary {
+                        decision = Some(HostKeyDecision::Reject);
+                    }
+                } else {
+                    if dialog::button(ui, None, "Trust once", Kind::Normal, true, theme).clicked() {
+                        decision = Some(HostKeyDecision::AcceptOnce);
+                    }
+                    let a = dialog::actions(
+                        ui,
+                        Some("Cancel"),
+                        "Trust and save",
+                        Kind::Primary,
+                        true,
+                        theme,
+                    );
+                    if a.cancel {
+                        decision = Some(HostKeyDecision::Reject);
+                    }
+                    if a.primary {
+                        decision = Some(HostKeyDecision::AcceptAndSave);
+                    }
                 }
             }
         });
-    });
+    if shown.close {
+        decision = Some(HostKeyDecision::Reject);
+    }
+    if shown.enter {
+        decision = Some(if changed.is_some() {
+            HostKeyDecision::Reject
+        } else {
+            HostKeyDecision::AcceptAndSave
+        });
+    }
     let Some(decision) = decision else {
         return false;
     };
@@ -1617,6 +1682,50 @@ fn host_key_dialog(ctx: &egui::Context, prompt: &Arc<HostKeyPrompt>, theme: &The
     true
 }
 
+/// Why to check the key, and its fingerprint.
+fn host_key_body(ui: &mut egui::Ui, prompt: &HostKeyPrompt, theme: &Theme) {
+    if let Some(saved) = prompt.changed.as_ref() {
+        dialog::note(
+            ui,
+            format!(
+                "It doesn't match the key saved in {} (line {}). Someone may be intercepting \
+                 the connection, or the server was reinstalled. Only continue if you know why \
+                 the key changed.",
+                saved.file.display(),
+                saved.line
+            ),
+            theme,
+        );
+    } else {
+        dialog::note(
+            ui,
+            "climinal hasn't seen this server before. Compare the fingerprint with the one \
+             from the server's administrator (ssh-keygen -lf on the server) before trusting it.",
+            theme,
+        );
+        if !prompt.other_types.is_empty() {
+            dialog::note(
+                ui,
+                format!(
+                    "A key of another type ({}) is saved for this host.",
+                    prompt.other_types.join(", ")
+                ),
+                theme,
+            );
+        }
+    }
+    dialog::labeled(
+        ui,
+        &format!("{} key fingerprint", prompt.key_type),
+        theme,
+        |ui| {
+            ui.add(
+                egui::Label::new(egui::RichText::new(&prompt.fingerprint).monospace())
+                    .selectable(true),
+            )
+        },
+    );
+}
 /// The known_hosts file: the `known_hosts_file` setting, or `known_hosts` in the config folder.
 /// How SSH sessions log in, from the settings (bookmarks will override this).
 fn auth_options(settings: &Settings) -> AuthOptions {
@@ -1840,10 +1949,10 @@ impl App {
         );
         self.tab_bar(ui, tab_area, &theme);
         self.update_os_title(&ctx);
-        self.about_dialog(&ctx);
+        self.about_dialog(&ctx, &theme);
         self.settings_tick(&ctx);
         self.settings_window(&ctx, &theme);
-        self.close_confirmation(&ctx);
+        self.close_confirmation(&ctx, &theme);
         self.question_dialog(&ctx);
         self.bookmark_editor_dialog(&ctx, &theme);
         self.icon_chooser(&ctx, &theme);

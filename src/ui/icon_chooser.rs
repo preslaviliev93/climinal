@@ -3,6 +3,7 @@
 
 use eframe::egui::{self, Color32, Sense, Vec2};
 
+use crate::ui::dialog::{self, Dialog, Part};
 use crate::ui::icon_set::{self, IconCache};
 use crate::ui::theme::Theme;
 
@@ -119,125 +120,139 @@ impl IconDialog {
 
 pub fn show(ctx: &egui::Context, d: &mut IconDialog, cache: &IconCache, theme: &Theme) -> Outcome {
     let mut out = Outcome::Open;
-    let default_color = d.default_color(theme);
-    // Opaque: it often sits on the bookmark editor, which would show through the glass.
-    let frame = egui::Frame::popup(&ctx.global_style()).fill(theme.dialog_fill.color().to_opaque());
-    let modal = egui::Modal::new(egui::Id::unique("climinal-icon-chooser"))
-        .frame(frame)
-        .show(ctx, |ui| {
-            ui.set_width(440.0);
-            ui.heading(&d.title);
-            ui.add_space(6.0);
-
-            // Preview, default / custom image, tint.
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
-                ui.painter()
-                    .rect_filled(rect, theme.radius_widget, theme.widget_fill.color());
-                let color = d
-                    .color
-                    .as_deref()
-                    .and_then(icon_set::parse_color)
-                    .unwrap_or(default_color);
-                cache
-                    .resolve(ctx, d.icon.as_deref(), d.default_glyph)
-                    .paint(ui.painter(), rect.center(), 30.0, color);
-                ui.add_space(6.0);
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(d.icon.is_some(), egui::Button::new("Default icon"))
-                            .clicked()
-                        {
-                            d.icon = None;
-                        }
-                        let can_import = !d.importing && cache.dir().is_some();
-                        if ui
-                            .add_enabled(can_import, egui::Button::new("Custom image…"))
-                            .on_hover_text(
-                                "PNG, JPEG or ICO. A 64 px copy is kept, so the original can be \
-                             moved or deleted.",
-                            )
-                            .clicked()
-                        {
-                            out = Outcome::PickImage;
-                        }
-                        if d.importing {
-                            ui.spinner();
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        tint_row(ui, d, default_color, theme);
-                    });
-                });
-            });
-            if let Some(e) = &d.error {
-                ui.label(egui::RichText::new(e).color(theme.danger.color()).small());
-            }
-            if matches!(
-                d.icon.as_deref().and_then(icon_set::parse),
-                Some(icon_set::Icon::File(_))
-            ) {
-                ui.label(
-                    egui::RichText::new("Images keep their own colours; the tint is for icons.")
-                        .small()
-                        .color(theme.text_faint.color()),
-                );
-            }
-
-            ui.add_space(6.0);
-            let search = ui.add(
-                egui::TextEdit::singleline(&mut d.filter)
-                    .hint_text("Search icons: server, database, cloud…")
-                    .desired_width(f32::INFINITY),
-            );
-            if std::mem::take(&mut d.focus_search) {
-                search.request_focus();
-            }
-            ui.add_space(4.0);
-            let listed = d.listed();
-            if listed.is_empty() {
-                ui.allocate_ui(Vec2::new(ui.available_width(), GRID_H), |ui| {
-                    ui.label(
-                        egui::RichText::new("No icon matches.").color(theme.text_faint.color()),
-                    );
-                });
-            } else if grid(ui, d, &listed, theme) {
-                out = Outcome::Done {
-                    icon: d.icon.clone(),
-                    color: d.color.clone(),
-                };
-            }
-
-            ui.add_space(8.0);
-            let (enter, escape) = ui.input(|i| {
-                (
-                    i.key_pressed(egui::Key::Enter),
-                    i.key_pressed(egui::Key::Escape),
-                )
-            });
-            ui.horizontal(|ui| {
-                if ui.button("OK").clicked() || enter {
-                    out = Outcome::Done {
-                        icon: d.icon.clone(),
-                        color: d.color.clone(),
-                    };
+    let mut clicked = dialog::Actions::default();
+    let title = d.title.clone();
+    let shown = Dialog::new("icon-chooser", title, theme)
+        .width(440.0)
+        .icon(dialog::glyph(
+            egui_phosphor::regular::SHAPES,
+            theme.accent.color(),
+            theme,
+        ))
+        .show(ctx, |ui, part| match part {
+            Part::Body => {
+                if let Some(o) = body(ui, d, cache, theme) {
+                    out = o;
                 }
-                if ui.button("Cancel").clicked() || escape {
-                    out = Outcome::Cancel;
-                }
-            });
+            }
+            Part::Footer => {
+                clicked =
+                    dialog::actions(ui, Some("Cancel"), "OK", dialog::Kind::Primary, true, theme);
+            }
         });
-    if modal.should_close() && out == Outcome::Open {
+    if clicked.primary || shown.enter {
+        out = Outcome::Done {
+            icon: d.icon.clone(),
+            color: d.color.clone(),
+        };
+    }
+    if clicked.cancel || shown.close {
         out = Outcome::Cancel;
     }
     out
 }
 
+/// Preview, image and tint, search and grid. Returns an outcome from a double-click or
+/// "Custom image…".
+fn body(
+    ui: &mut egui::Ui,
+    d: &mut IconDialog,
+    cache: &IconCache,
+    theme: &Theme,
+) -> Option<Outcome> {
+    let mut out = None;
+    let default_color = d.default_color(theme);
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
+        ui.painter()
+            .rect_filled(rect, theme.radius_widget, theme.widget_fill.color());
+        let color = d
+            .color
+            .as_deref()
+            .and_then(icon_set::parse_color)
+            .unwrap_or(default_color);
+        cache
+            .resolve(ui.ctx(), d.icon.as_deref(), d.default_glyph)
+            .paint(ui.painter(), rect.center(), 32.0, color);
+        ui.add_space(6.0);
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                if dialog::button(
+                    ui,
+                    None,
+                    "Default icon",
+                    dialog::Kind::Normal,
+                    d.icon.is_some(),
+                    theme,
+                )
+                .clicked()
+                {
+                    d.icon = None;
+                }
+                let can_import = !d.importing && cache.dir().is_some();
+                if dialog::button(
+                    ui,
+                    None,
+                    "Custom image…",
+                    dialog::Kind::Normal,
+                    can_import,
+                    theme,
+                )
+                .on_hover_text(
+                    "PNG, JPEG or ICO. A 64 px copy is kept, so the original can be moved \
+                         or deleted.",
+                )
+                .clicked()
+                {
+                    out = Some(Outcome::PickImage);
+                }
+                if d.importing {
+                    ui.spinner();
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                tint_row(ui, d, default_color, theme);
+            });
+        });
+    });
+    if let Some(e) = &d.error {
+        dialog::error(ui, e.as_str(), theme);
+    }
+    if matches!(
+        d.icon.as_deref().and_then(icon_set::parse),
+        Some(icon_set::Icon::File(_))
+    ) {
+        dialog::note(
+            ui,
+            "Images keep their own colours; the tint is for icons.",
+            theme,
+        );
+    }
+    let search = ui.add(
+        egui::TextEdit::singleline(&mut d.filter)
+            .hint_text("Search icons: server, database, cloud…")
+            .desired_width(f32::INFINITY),
+    );
+    if std::mem::take(&mut d.focus_search) {
+        search.request_focus();
+    }
+    let listed = d.listed();
+    if listed.is_empty() {
+        ui.allocate_ui(Vec2::new(ui.available_width(), GRID_H), |ui| {
+            dialog::note(ui, "No icon matches.", theme);
+        });
+    } else if grid(ui, d, &listed, theme) {
+        out = Some(Outcome::Done {
+            icon: d.icon.clone(),
+            color: d.color.clone(),
+        });
+    }
+    out
+}
 /// "Auto", the swatches and a free colour picker.
 fn tint_row(ui: &mut egui::Ui, d: &mut IconDialog, default_color: Color32, theme: &Theme) {
-    ui.label(egui::RichText::new("Tint").color(theme.text_dim.color()));
+    ui.label(egui::RichText::new("Tint").color(theme.dialog_text_dim.color()));
     if ui
         .selectable_label(d.color.is_none(), "Auto")
         .on_hover_text("The theme's colour")

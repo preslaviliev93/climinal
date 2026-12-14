@@ -52,8 +52,8 @@ pub fn show(
         .as_ref()
         .and_then(|s| catalog.find(s))
         .and_then(|i| i.fingerprint.clone());
-    let combo = egui::ComboBox::from_id_salt(id_salt)
-        .selected_text(RichText::new(text).small())
+    let combo = crate::ui::dialog::dropdown(id_salt, theme)
+        .selected_text(text)
         .width(ui.available_width())
         .truncate()
         .height(320.0)

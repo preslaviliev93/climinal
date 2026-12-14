@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, RichText};
 
+use crate::ui::dialog::{self, Dialog, Kind, Part};
 use crate::ui::theme::Theme;
 use crate::workspace::PaneId;
 
@@ -87,113 +88,127 @@ impl MultiPaste {
         if ctrl_enter && !self.chosen().is_empty() && !self.text.is_empty() {
             outcome = Outcome::Paste;
         }
-        let modal = egui::Modal::new(egui::Id::unique("climinal-multi-paste")).frame(
-            egui::Frame::popup(&ctx.global_style()).fill(theme.dialog_fill.color().to_opaque()),
-        );
-        let resp = modal.show(ctx, |ui| {
-            ui.set_width(560.0);
-            ui.heading("Paste to several panes");
-            ui.add_space(4.0);
-            let text = egui::TextEdit::multiline(&mut self.text)
-                .font(egui::TextStyle::Monospace)
-                .desired_rows(7)
-                .desired_width(f32::INFINITY)
-                .hint_text("Text to paste");
-            let field = egui::ScrollArea::vertical()
-                .id_salt("multi-paste-text")
-                .max_height(170.0)
-                .show(ui, |ui| ui.add(text))
-                .inner;
-            if std::mem::take(&mut self.focus_text) {
-                field.request_focus();
-            }
-            let lines = self.text.lines().count();
-            ui.label(
-                RichText::new(match lines {
-                    0 => String::new(),
-                    1 => "1 line".to_owned(),
-                    n => format!("{n} lines"),
-                })
-                .color(theme.text_faint.color()),
-            );
+        let n = self.chosen().len();
+        let ready = n > 0 && !self.text.is_empty();
+        let mut clicked = dialog::Actions::default();
 
-            ui.add_space(6.0);
-            ui.label(RichText::new("Paste into").color(theme.text_dim.color()));
-            egui::ScrollArea::vertical()
-                .id_salt("multi-paste-targets")
-                .max_height(200.0)
-                .show(ui, |ui| {
-                    for (gi, group) in self.groups.iter_mut().enumerate() {
-                        let all = group.panes.iter().all(|r| r.checked);
-                        let some = group.panes.iter().any(|r| r.checked);
-                        let mut on = all;
-                        let tab = egui::Checkbox::new(&mut on, RichText::new(&group.title).strong())
-                            .indeterminate(some && !all);
-                        if ui.push_id(("group", gi), |ui| ui.add(tab)).inner.changed() {
-                            for r in &mut group.panes {
-                                r.checked = on;
-                            }
-                        }
-                        ui.indent(("panes", gi), |ui| {
-                            for r in &mut group.panes {
-                                ui.horizontal(|ui| {
-                                    ui.checkbox(&mut r.checked, "");
-                                    ui.label(RichText::new(r.icon).color(theme.text_dim.color()));
-                                    ui.label(&r.title);
-                                });
-                            }
-                        });
+        let shown = Dialog::new("multi-paste", "Paste to several panes", theme)
+            .width(560.0)
+            .icon(dialog::glyph(
+                egui_phosphor::regular::CLIPBOARD_TEXT,
+                theme.accent.color(),
+                theme,
+            ))
+            // The text is multi-line: Enter is a new line, Ctrl+Enter pastes (taken above).
+            .enter_submits(false)
+            .show(ctx, |ui, part| match part {
+                Part::Body => self.body(ui, theme),
+                Part::Footer => {
+                    if n == 0 {
+                        dialog::note(ui, "Tick at least one pane.", theme);
                     }
-                });
-
-            ui.add_space(6.0);
-            ui.checkbox(
-                &mut self.options.bracketed,
-                "Bracketed paste (when the program supports it)",
-            )
-            .on_hover_text(
-                "A shell that knows bracketed paste takes the text as one paste instead of running each line as it arrives.",
-            );
-            ui.checkbox(&mut self.options.enter, "Press Enter after pasting");
-            ui.horizontal(|ui| {
-                ui.label("Wait between panes");
-                ui.add(
-                    egui::DragValue::new(&mut self.options.delay_ms)
-                        .range(0..=MAX_DELAY_MS)
-                        .speed(10)
-                        .suffix(" ms"),
-                );
-            });
-
-            ui.add_space(8.0);
-            let n = self.chosen().len();
-            let ready = n > 0 && !self.text.is_empty();
-            ui.horizontal(|ui| {
-                let label = match n {
-                    1 => "Paste to 1 pane".to_owned(),
-                    n => format!("Paste to {n} panes"),
-                };
-                let paste = ui
-                    .add_enabled(ready, egui::Button::new(label))
-                    .on_hover_text("Ctrl+Enter");
-                if ready && paste.clicked() {
-                    outcome = Outcome::Paste;
-                }
-                if ui.button("Cancel").clicked() {
-                    outcome = Outcome::Cancel;
-                }
-                if !ready && n == 0 {
-                    ui.label(RichText::new("Tick at least one pane.").color(theme.warning.color()));
+                    let label = match n {
+                        1 => "Paste to 1 pane".to_owned(),
+                        n => format!("Paste to {n} panes"),
+                    };
+                    clicked =
+                        dialog::actions(ui, Some("Cancel"), &label, Kind::Primary, ready, theme);
                 }
             });
-        });
-        if resp.should_close() && outcome == Outcome::Open {
+        if clicked.primary && ready {
+            outcome = Outcome::Paste;
+        }
+        if (clicked.cancel || shown.close) && outcome == Outcome::Open {
             outcome = Outcome::Cancel;
         }
         outcome
     }
-}
 
+    fn body(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+        let field = dialog::labeled(ui, "Text", theme, |ui| {
+            let text = egui::TextEdit::multiline(&mut self.text)
+                .font(egui::TextStyle::Monospace)
+                .desired_rows(6)
+                .desired_width(f32::INFINITY)
+                .hint_text("Text to paste");
+            egui::ScrollArea::vertical()
+                .id_salt("multi-paste-text")
+                .max_height(150.0)
+                .show(ui, |ui| ui.add(text))
+                .inner
+        });
+        if std::mem::take(&mut self.focus_text) {
+            field.request_focus();
+        }
+        let lines = self.text.lines().count();
+        dialog::note(
+            ui,
+            match lines {
+                0 => "Ctrl+Enter pastes".to_owned(),
+                1 => "1 line · Ctrl+Enter pastes".to_owned(),
+                n => format!("{n} lines · Ctrl+Enter pastes"),
+            },
+            theme,
+        );
+        ui.add_space(4.0);
+        dialog::section(ui, "Paste into", theme);
+        egui::ScrollArea::vertical()
+            .id_salt("multi-paste-targets")
+            .max_height(180.0)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                for (gi, group) in self.groups.iter_mut().enumerate() {
+                    let all = group.panes.iter().all(|r| r.checked);
+                    let some = group.panes.iter().any(|r| r.checked);
+                    let mut on = all;
+                    let tab = egui::Checkbox::new(&mut on, RichText::new(&group.title).strong())
+                        .indeterminate(some && !all);
+                    if ui.push_id(("group", gi), |ui| ui.add(tab)).inner.changed() {
+                        for r in &mut group.panes {
+                            r.checked = on;
+                        }
+                    }
+                    ui.indent(("panes", gi), |ui| {
+                        for r in &mut group.panes {
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut r.checked, "");
+                                ui.label(
+                                    RichText::new(r.icon).color(theme.dialog_text_dim.color()),
+                                );
+                                ui.label(&r.title);
+                            });
+                        }
+                    });
+                }
+            });
+        ui.add_space(4.0);
+        dialog::section(ui, "Options", theme);
+        dialog::toggle_row(
+            ui,
+            &mut self.options.bracketed,
+            "Bracketed paste",
+            "A shell that supports it takes the text as one paste instead of running each \
+             line as it arrives",
+            theme,
+        );
+        dialog::toggle_row(
+            ui,
+            &mut self.options.enter,
+            "Press Enter after pasting",
+            "",
+            theme,
+        );
+        ui.horizontal(|ui| {
+            ui.label("Wait between panes");
+            ui.add(
+                egui::DragValue::new(&mut self.options.delay_ms)
+                    .range(0..=MAX_DELAY_MS)
+                    .speed(10)
+                    .suffix(" ms"),
+            );
+        });
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

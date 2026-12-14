@@ -15,6 +15,7 @@ use crate::config::bookmarks::{
     Bookmark, BookmarkKind, Change, Contents, folder_name, folder_parent, in_folder,
     normalize_folder,
 };
+use crate::ui::dialog as dlg;
 use crate::ui::icon_set::{self, IconCache};
 use crate::ui::theme::{Theme, parse_hex};
 
@@ -367,7 +368,7 @@ pub fn show(
         ui.add_space(4.0);
         tree_view(ui, state, contents, icons, theme, &mut actions);
     });
-    dialogs(ui.ctx(), state, contents, &mut actions);
+    dialogs(ui.ctx(), state, contents, &mut actions, theme);
     actions
 }
 
@@ -848,112 +849,85 @@ fn dialogs(
     state: &mut Sidebar,
     contents: Option<&Contents>,
     actions: &mut Vec<SidebarAction>,
+    theme: &Theme,
 ) {
     let (Some(dialog), Some(contents)) = (state.dialog.as_mut(), contents) else {
         state.dialog = None;
         return;
     };
     let focus = std::mem::take(&mut state.focus_dialog);
-    let mut close = false;
+    let (title, primary, danger, glyph) = match &*dialog {
+        Dialog::NewFolder { .. } => ("New folder".to_owned(), "Create", false, ph::FOLDER_PLUS),
+        Dialog::RenameFolder { .. } => (
+            "Rename folder".to_owned(),
+            "Rename",
+            false,
+            ph::PENCIL_SIMPLE,
+        ),
+        Dialog::DeleteBookmark { name, .. } => {
+            (format!("Delete \"{name}\"?"), "Delete", true, ph::TRASH)
+        }
+        Dialog::DeleteFolder { path, .. } => (
+            format!("Delete \"{}\"?", folder_name(path)),
+            "Delete",
+            true,
+            ph::TRASH,
+        ),
+    };
+    let subtitle = match &*dialog {
+        Dialog::NewFolder { parent, .. } if !parent.is_empty() => format!("In {parent}"),
+        Dialog::RenameFolder { path, .. } => path.clone(),
+        _ => String::new(),
+    };
+    let icon_color = if danger { theme.danger } else { theme.accent };
+    let mut ready = true;
+    let mut clicked = dlg::Actions::default();
+    let shown = dlg::Dialog::new("bookmark-folder", title, theme)
+        .width(360.0)
+        .subtitle(subtitle)
+        .danger(danger)
+        .icon(dlg::glyph(glyph, icon_color.color(), theme))
+        .show(ctx, |ui, part| match part {
+            dlg::Part::Body => ready = dialog_body(ui, dialog, contents, focus, theme),
+            dlg::Part::Footer => {
+                let kind = if danger {
+                    dlg::Kind::Danger
+                } else {
+                    dlg::Kind::Primary
+                };
+                clicked = dlg::actions(ui, Some("Cancel"), primary, kind, ready, theme);
+            }
+        });
+    let mut close = clicked.cancel || shown.close;
     let mut done: Option<Vec<Change>> = None;
     let mut select = None;
-    egui::Modal::new(egui::Id::unique("climinal-bookmark-dialog")).show(ctx, |ui| {
-        ui.set_width(360.0);
-        let (enter, escape) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::Enter),
-                i.key_pressed(egui::Key::Escape),
-            )
-        });
+    if (clicked.primary || shown.enter) && ready {
         match dialog {
             Dialog::NewFolder { parent, name } => {
-                ui.heading("New folder");
-                if !parent.is_empty() {
-                    ui.label(format!("In {parent}"));
-                }
-                let field = ui.add(
-                    egui::TextEdit::singleline(name)
-                        .hint_text("Folder name")
-                        .desired_width(f32::INFINITY),
-                );
-                if focus {
-                    field.request_focus();
-                }
-                let problem = folder_name_problem(name, parent, contents, None);
-                if let Some(p) = problem.filter(|_| !name.trim().is_empty()) {
-                    ui.colored_label(ui.visuals().error_fg_color, p);
-                }
-                ui.add_space(8.0);
-                let (ok, cancel) = buttons(ui, "Create", problem.is_none());
-                if (ok || enter) && problem.is_none() {
-                    let path = join(parent, name);
-                    select = Some(Selected::Folder(path.clone()));
-                    done = Some(vec![Change::AddFolder(path)]);
-                } else if cancel || escape {
-                    close = true;
-                }
+                let path = join(parent, name);
+                select = Some(Selected::Folder(path.clone()));
+                done = Some(vec![Change::AddFolder(path)]);
             }
             Dialog::RenameFolder { path, name } => {
-                ui.heading("Rename folder");
-                let field = ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
-                if focus {
-                    field.request_focus();
-                }
-                let parent = folder_parent(path).to_owned();
-                let unchanged = name.trim() == folder_name(path);
-                let problem = if unchanged {
-                    None
+                if name.trim() == folder_name(path) {
+                    close = true;
                 } else {
-                    folder_name_problem(name, &parent, contents, Some(path))
-                };
-                if let Some(p) = problem {
-                    ui.colored_label(ui.visuals().error_fg_color, p);
-                }
-                ui.add_space(8.0);
-                let (ok, cancel) = buttons(ui, "Rename", problem.is_none());
-                if (ok || enter) && problem.is_none() {
-                    if unchanged {
-                        close = true;
-                    } else {
-                        let to = join(&parent, name);
-                        select = Some(Selected::Folder(to.clone()));
-                        done = Some(vec![Change::MoveFolder {
-                            from: path.clone(),
-                            to,
-                        }]);
-                    }
-                } else if cancel || escape {
-                    close = true;
+                    let to = join(folder_parent(path), name);
+                    select = Some(Selected::Folder(to.clone()));
+                    done = Some(vec![Change::MoveFolder {
+                        from: path.clone(),
+                        to,
+                    }]);
                 }
             }
-            Dialog::DeleteBookmark { id, name } => {
-                ui.heading(format!("Delete \"{name}\"?"));
-                ui.label("The bookmark is removed. Open tabs stay open.");
-                ui.add_space(8.0);
-                let (ok, cancel) = buttons(ui, "Delete", true);
-                if ok || enter {
-                    done = Some(vec![Change::Remove(id.clone())]);
-                } else if cancel || escape {
-                    close = true;
-                }
+            Dialog::DeleteBookmark { id, .. } => {
+                done = Some(vec![Change::Remove(id.clone())]);
             }
-            Dialog::DeleteFolder { path, count } => {
-                ui.heading(format!("Delete \"{}\"?", folder_name(path)));
-                ui.label(match count {
-                    0 => "The folder is empty.".to_owned(),
-                    1 => "The bookmark in it is deleted too.".to_owned(),
-                    n => format!("The {n} bookmarks in it are deleted too."),
-                });
-                ui.add_space(8.0);
-                let (ok, cancel) = buttons(ui, "Delete", true);
-                if ok || enter {
-                    done = Some(vec![Change::RemoveFolder(path.clone())]);
-                } else if cancel || escape {
-                    close = true;
-                }
+            Dialog::DeleteFolder { path, .. } => {
+                done = Some(vec![Change::RemoveFolder(path.clone())]);
             }
         }
-    });
+    }
     if let Some(changes) = done {
         actions.extend(changes.into_iter().map(SidebarAction::Change));
         if let Some(s) = select {
@@ -973,15 +947,68 @@ fn dialogs(
     }
 }
 
-/// The OK and Cancel buttons; returns which was clicked.
-fn buttons(ui: &mut egui::Ui, ok: &str, enabled: bool) -> (bool, bool) {
-    ui.horizontal(|ui| {
-        let ok = ui.add_enabled(enabled, egui::Button::new(ok)).clicked();
-        (ok, ui.button("Cancel").clicked())
-    })
-    .inner
+/// The dialog's fields; returns whether its action can go ahead.
+fn dialog_body(
+    ui: &mut egui::Ui,
+    dialog: &mut Dialog,
+    contents: &Contents,
+    focus: bool,
+    theme: &Theme,
+) -> bool {
+    match dialog {
+        Dialog::NewFolder { parent, name } => {
+            let field = dlg::labeled(ui, "Name", theme, |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(name)
+                        .hint_text("Folder name")
+                        .desired_width(f32::INFINITY),
+                )
+            });
+            if focus {
+                field.request_focus();
+            }
+            let problem = folder_name_problem(name, parent, contents, None);
+            if let Some(p) = problem.filter(|_| !name.trim().is_empty()) {
+                dlg::error(ui, p, theme);
+            }
+            problem.is_none()
+        }
+        Dialog::RenameFolder { path, name } => {
+            let field = dlg::labeled(ui, "Name", theme, |ui| {
+                ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY))
+            });
+            if focus {
+                field.request_focus();
+            }
+            let unchanged = name.trim() == folder_name(path);
+            let problem = if unchanged {
+                None
+            } else {
+                folder_name_problem(name, folder_parent(path), contents, Some(path))
+            };
+            if let Some(p) = problem {
+                dlg::error(ui, p, theme);
+            }
+            problem.is_none()
+        }
+        Dialog::DeleteBookmark { .. } => {
+            dlg::note(ui, "The bookmark is removed. Open tabs stay open.", theme);
+            true
+        }
+        Dialog::DeleteFolder { count, .. } => {
+            dlg::note(
+                ui,
+                match count {
+                    0 => "The folder is empty.".to_owned(),
+                    1 => "The bookmark in it is deleted too.".to_owned(),
+                    n => format!("The {n} bookmarks in it are deleted too."),
+                },
+                theme,
+            );
+            true
+        }
+    }
 }
-
 /// The bookmark's icon until custom icons (T5.4): one per kind.
 pub fn kind_icon(bookmark: &Bookmark) -> &'static str {
     match bookmark.kind {

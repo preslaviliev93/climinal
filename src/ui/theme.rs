@@ -84,6 +84,12 @@ pub struct Theme {
     pub panel_shadow: Hex,
     /// Dialogs and popups float over content, so they need more opacity than panels.
     pub dialog_fill: Hex,
+    /// Laid over the window while a dialog is open, to set the dialog apart.
+    pub scrim: Hex,
+    /// Wells sunk into a surface: a segmented control's track, a dialog's footer band.
+    pub inset_fill: Hex,
+    /// A control raised out of a well: the selected segment.
+    pub raised_fill: Hex,
 
     pub widget_fill: Hex,
     pub widget_hover: Hex,
@@ -93,8 +99,13 @@ pub struct Theme {
     pub text: Hex,
     pub text_dim: Hex,
     pub text_faint: Hex,
+    /// Secondary text inside dialogs (labels, notes, placeholders). Dialogs are near-opaque, so
+    /// it can sit further from `text` than `text_dim`, which must hold up on bare glass.
+    pub dialog_text_dim: Hex,
 
     pub accent: Hex,
+    /// Text and icons on an accent fill (the primary button, a switch's knob).
+    pub on_accent: Hex,
     pub success: Hex,
     pub warning: Hex,
     pub danger: Hex,
@@ -106,6 +117,7 @@ pub struct Theme {
 
     pub radius_panel: u8,
     pub radius_widget: u8,
+    pub radius_dialog: u8,
     pub shadow_blur: u8,
 
     /// Text and icon sizes, in points: the only font sizes the UI uses (`[size]` in theme files).
@@ -177,6 +189,9 @@ impl Theme {
             panel_highlight: Hex::rgba(255, 255, 255, 80),
             panel_shadow: Hex::rgba(0, 0, 0, 70),
             dialog_fill: Hex::rgba(34, 34, 38, 240),
+            scrim: Hex::rgba(0, 0, 0, 110),
+            inset_fill: Hex::rgba(0, 0, 0, 46),
+            raised_fill: Hex::rgba(255, 255, 255, 34),
             widget_fill: Hex::rgba(255, 255, 255, 16),
             widget_hover: Hex::rgba(255, 255, 255, 30),
             widget_active: Hex::rgba(255, 255, 255, 40),
@@ -184,7 +199,9 @@ impl Theme {
             text: Hex::rgb(242, 242, 245),
             text_dim: Hex::rgb(222, 222, 228),
             text_faint: Hex::rgb(214, 214, 222),
+            dialog_text_dim: Hex::rgb(170, 170, 178),
             accent: Hex::rgb(104, 236, 216),
+            on_accent: Hex::rgb(20, 20, 22),
             success: Hex::rgb(110, 238, 188),
             warning: Hex::rgb(255, 210, 120),
             danger: Hex::rgb(255, 198, 198),
@@ -193,6 +210,7 @@ impl Theme {
             terminal_bg_opacity: 0.80,
             radius_panel: 12,
             radius_widget: 8,
+            radius_dialog: 16,
             shadow_blur: 18,
             size: TypeScale::default(),
         }
@@ -210,6 +228,9 @@ impl Theme {
             panel_highlight: Hex::rgba(255, 255, 255, 230),
             panel_shadow: Hex::rgba(0, 0, 0, 40),
             dialog_fill: Hex::rgba(250, 250, 249, 242),
+            scrim: Hex::rgba(0, 0, 0, 56),
+            inset_fill: Hex::rgba(0, 0, 0, 15),
+            raised_fill: Hex::rgba(255, 255, 255, 235),
             widget_fill: Hex::rgba(255, 255, 255, 120),
             widget_hover: Hex::rgba(255, 255, 255, 180),
             widget_active: Hex::rgba(232, 232, 234, 220),
@@ -217,7 +238,9 @@ impl Theme {
             text: Hex::rgb(28, 28, 30),
             text_dim: Hex::rgb(62, 62, 68),
             text_faint: Hex::rgb(70, 70, 76),
+            dialog_text_dim: Hex::rgb(92, 92, 98),
             accent: Hex::rgb(4, 80, 70),
+            on_accent: Hex::rgb(255, 255, 255),
             success: Hex::rgb(4, 80, 52),
             warning: Hex::rgb(98, 58, 0),
             danger: Hex::rgb(140, 16, 28),
@@ -226,6 +249,7 @@ impl Theme {
             terminal_bg_opacity: 0.85,
             radius_panel: 12,
             radius_widget: 8,
+            radius_dialog: 16,
             shadow_blur: 18,
             size: TypeScale::default(),
         }
@@ -243,6 +267,7 @@ impl Theme {
             widget_hover: Hex::rgb(50, 50, 55),
             widget_active: Hex::rgb(62, 62, 68),
             widget_rim: Hex::rgb(58, 58, 63),
+            raised_fill: Hex::rgb(58, 58, 64),
             terminal_bg_opacity: 1.0,
             ..Self::glass_dark()
         }
@@ -260,6 +285,7 @@ impl Theme {
             widget_hover: Hex::rgb(232, 231, 228),
             widget_active: Hex::rgb(220, 219, 216),
             widget_rim: Hex::rgb(208, 207, 204),
+            raised_fill: Hex::rgb(255, 255, 255),
             terminal_bg_opacity: 1.0,
             ..Self::glass_light()
         }
@@ -357,6 +383,23 @@ impl Theme {
         }
     }
 
+    pub fn dialog_radius(&self) -> CornerRadius {
+        CornerRadius::same(self.radius_dialog)
+    }
+
+    /// A dialog floats higher than a panel: a deeper, softer shadow of the same colour.
+    pub fn dialog_shadow(&self) -> Shadow {
+        Shadow {
+            offset: [0, 16],
+            blur: self.shadow_blur.saturating_mul(2).saturating_add(12),
+            spread: 0,
+            color: {
+                let [r, g, b, a] = self.panel_shadow.0.to_srgba_unmultiplied();
+                Color32::from_rgba_unmultiplied(r, g, b, (f32::from(a) * 1.6).min(255.0) as u8)
+            },
+        }
+    }
+
     /// Applies the theme to egui's own widgets (buttons, text edits, menus, windows…).
     pub fn apply(&self, ctx: &egui::Context) {
         let mut v = if self.dark {
@@ -366,6 +409,9 @@ impl Theme {
         };
         v.dark_mode = self.dark;
         v.override_text_color = Some(self.text.color());
+        // Placeholders and other weak text: dim text, which is checked for contrast (egui's
+        // default, text at 60 % alpha, isn't).
+        v.weak_text_color = Some(self.text_dim.color());
         v.hyperlink_color = self.accent.color();
         v.selection.bg_fill = self.accent.color().gamma_multiply(0.35);
         v.selection.stroke = Stroke::new(1.0, self.accent.color());
@@ -376,7 +422,8 @@ impl Theme {
         v.window_shadow = self.panel_shadow();
         v.popup_shadow = self.panel_shadow();
         v.menu_corner_radius = self.widget_radius();
-        v.extreme_bg_color = self.terminal_bg.color();
+        // Text fields: the same translucent fill as buttons, as in the dialogs' design.
+        v.extreme_bg_color = self.widget_fill.color();
         v.faint_bg_color = self.widget_fill.color();
         v.warn_fg_color = self.warning.color();
         v.error_fg_color = self.danger.color();
@@ -659,6 +706,28 @@ mod tests {
                         );
                     }
                 }
+                // A dialog's footer band and a segmented control's track are sunk into the
+                // dialog; a selected segment is raised out of the track.
+                let well = over(t.inset_fill.color(), dialog);
+                let segment = over(t.raised_fill.color(), well);
+                for (name, colour, bg) in [
+                    ("text on a well", t.text, well),
+                    ("text_dim on a well", t.text_dim, well),
+                    ("dialog_text_dim on a dialog", t.dialog_text_dim, dialog),
+                    ("dialog_text_dim on a well", t.dialog_text_dim, well),
+                    (
+                        "dialog_text_dim on a field",
+                        t.dialog_text_dim,
+                        over(t.widget_fill.color(), dialog),
+                    ),
+                    ("text on a selected segment", t.text, segment),
+                    ("danger on a well", t.danger, well),
+                    ("success on a well", t.success, well),
+                    ("on_accent on accent", t.on_accent, rgb(t.accent)),
+                ] {
+                    let r = contrast(rgb(colour), bg);
+                    assert!(r >= 4.5, "{}: {name} over {backdrop:?} is {r:.2}:1", t.name);
+                }
                 let term = over(t.terminal_background(), chrome);
                 assert!(contrast(rgb(t.terminal_fg), term) >= 7.0, "{}", t.name);
             }
@@ -679,6 +748,7 @@ mod tests {
                 ("text", t.text),
                 ("text_dim", t.text_dim),
                 ("text_faint", t.text_faint),
+                ("dialog_text_dim", t.dialog_text_dim),
             ] {
                 let [r, g, b] = rgb(h);
                 assert!(

@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 
 use crate::config::bookmarks::{Bookmark, BookmarkKind, Transfer, normalize_folder};
 use crate::keys::catalog::{KeyCatalog, KeySource};
+use crate::ui::dialog::{self, Dialog, Kind, Part};
 use crate::ui::icon_set::{self, IconCache};
 use crate::ui::key_picker;
 use crate::ui::theme::Theme;
@@ -246,205 +247,68 @@ pub struct Context<'a> {
     pub covered: bool,
 }
 
+/// The card's inner width: two columns with [`COLUMN_GAP`] between them.
+const WIDTH: f32 = 752.0;
+const COLUMN_GAP: f32 = 32.0;
+/// Between two fields side by side (Name | Folder, Host | Port).
+const PAIR_GAP: f32 = 12.0;
+const PORT_WIDTH: f32 = 96.0;
+
 pub fn show(ctx: &egui::Context, ed: &mut Editor, app: &Context, theme: &Theme) -> Outcome {
     let mut outcome = Outcome::Open;
     let focus = std::mem::take(&mut ed.focus);
     let problems = ed.problems();
-    let error_for = |field: Field| {
-        problems
-            .iter()
-            .find(|(f, _)| *f == field)
-            .map(|(_, m)| m.clone())
+    let drawn = app.icons.resolve(
+        ctx,
+        ed.draft.icon.as_deref(),
+        crate::ui::sidebar::kind_icon(&ed.draft),
+    );
+    let icon_color = ed
+        .draft
+        .icon_color
+        .as_deref()
+        .and_then(icon_set::parse_color)
+        .unwrap_or(theme.accent.color());
+    let title = if ed.is_new {
+        "New bookmark"
+    } else {
+        "Edit bookmark"
     };
-    let danger = theme.danger.color();
-    let dim = theme.text_dim.color();
-    egui::Modal::new(egui::Id::unique("climinal-bookmark-editor")).show(ctx, |ui| {
-        ui.set_width(440.0);
-        ui.heading(if ed.is_new {
-            "New bookmark"
-        } else {
-            "Edit bookmark"
-        });
-        ui.add_space(6.0);
-        let show_error = |ui: &mut egui::Ui, field: Field, checked: bool| {
-            if let Some(e) = error_for(field).filter(|_| checked) {
-                ui.label(egui::RichText::new(e).color(danger).small());
-            }
-        };
-        egui::Grid::new("bookmark-editor-grid")
-            .num_columns(2)
-            .spacing([12.0, 8.0])
-            .min_col_width(110.0)
-            .show(ui, |ui| {
-                ui.label("Type");
-                ui.horizontal(|ui| {
-                    for (kind, label) in [
-                        (BookmarkKind::Ssh, "SSH"),
-                        (BookmarkKind::Telnet, "Telnet"),
-                        (BookmarkKind::Local, "Local shell"),
-                    ] {
-                        ui.radio_value(&mut ed.draft.kind, kind, label);
-                    }
-                });
-                ui.end_row();
-
-                ui.label("Name");
-                ui.vertical(|ui| {
-                    let field = ui
-                        .horizontal(|ui| {
-                            if icon_button(ui, ed, app, theme) {
-                                outcome = Outcome::ChooseIcon;
-                            }
-                            ui.add(
-                                egui::TextEdit::singleline(&mut ed.draft.name)
-                                    .hint_text("Defaults to the host")
-                                    .desired_width(f32::INFINITY),
-                            )
-                        })
-                        .inner;
-                    if focus {
-                        field.request_focus();
-                    }
-                    show_error(ui, Field::Name, ed.checked);
-                });
-                ui.end_row();
-
-                ui.label("Folder");
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut ed.draft.folder)
-                            .hint_text("Top level; use / for subfolders")
-                            .desired_width(ui.available_width() - 34.0),
-                    );
-                    ui.add_enabled_ui(!app.folders.is_empty(), |ui| {
-                        ui.menu_button("⌄", |ui| {
-                            ui.set_min_width(180.0);
-                            if ui.button("(Top level)").clicked() {
-                                ed.draft.folder.clear();
-                            }
-                            for f in app.folders {
-                                if ui.button(f).clicked() {
-                                    ed.draft.folder = f.clone();
-                                }
-                            }
-                        });
-                    });
-                });
-                ui.end_row();
-
-                match ed.draft.kind {
-                    BookmarkKind::Ssh | BookmarkKind::Telnet => {
-                        network_fields(ui, ed, app, &show_error, theme);
-                    }
-                    BookmarkKind::Local => local_fields(ui, ed, app),
-                }
-            });
-
-        if ed.draft.kind != BookmarkKind::Local {
-            ui.add_space(8.0);
-            ui.label(egui::RichText::new("Saved in the vault").strong());
-            secret_row(
-                ui,
-                "Password",
-                if ed.draft.kind == BookmarkKind::Telnet {
-                    "Typed at the device's Password: prompt"
-                } else {
-                    "Not saved: asked when connecting"
-                },
-                &mut ed.password,
-                ed.draft.password_saved,
-                &mut ed.forget_password,
-                dim,
-            );
-            if ed.draft.kind == BookmarkKind::Ssh && !ed.password.is_empty() {
-                ui.label(
-                    egui::RichText::new(
-                        "Tip: an SSH key (ideally in an agent) is safer than a saved password.",
-                    )
-                    .color(dim)
-                    .small(),
-                );
-            }
-            if ed.draft.kind == BookmarkKind::Ssh && ed.key.is_some() {
-                secret_row(
-                    ui,
-                    "Key passphrase",
-                    "Not saved: asked when the key is used",
-                    &mut ed.passphrase,
-                    ed.draft.passphrase_saved,
-                    &mut ed.forget_passphrase,
-                    dim,
-                );
-            }
-            let setting_secret = !ed.password.is_empty() || !ed.passphrase.is_empty();
-            if setting_secret && !app.vault_open {
-                ui.label(
-                    egui::RichText::new(
-                        "Saving asks for your master password (or sets one up): secrets are \
-                         kept only in the encrypted vault.",
-                    )
-                    .color(dim)
-                    .small(),
-                );
-            }
-        }
-
-        if let Some(test) = &ed.test {
-            ui.add_space(6.0);
-            match test {
-                TestState::Running => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Testing…");
-                    });
-                }
-                TestState::Done(Ok(msg)) => {
-                    ui.label(egui::RichText::new(format!("✔ {msg}")).color(theme.success.color()));
-                }
-                TestState::Done(Err(msg)) => {
-                    ui.label(egui::RichText::new(format!("✖ {msg}")).color(danger));
-                }
-            }
-        }
-
-        ui.add_space(10.0);
-        let (enter, escape) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::Enter) && !i.modifiers.shift && !app.covered,
-                i.key_pressed(egui::Key::Escape) && !app.covered,
-            )
-        });
-        ui.horizontal(|ui| {
-            if ui.button("Save").clicked() || enter {
-                ed.checked = true;
-                if problems.is_empty() {
-                    outcome = Outcome::Save {
-                        bookmark: ed.bookmark(),
-                        is_new: ed.is_new,
-                        password: SecretEdit::from(&ed.password, ed.forget_password),
-                        passphrase: SecretEdit::from(&ed.passphrase, ed.forget_passphrase),
-                    };
-                }
-            }
-            if ui.button("Cancel").clicked() || escape {
-                outcome = Outcome::Cancel;
-            }
-            if ed.draft.kind != BookmarkKind::Local {
-                let running = ed.test == Some(TestState::Running);
-                let can_test = !running
-                    && !problems
-                        .iter()
-                        .any(|(f, _)| matches!(f, Field::Host | Field::Port));
-                if ui
-                    .add_enabled(can_test, egui::Button::new("Test connection"))
-                    .on_hover_text("Checks that the server answers; doesn't log in")
-                    .clicked()
-                {
+    let mut clicked = dialog::Actions::default();
+    let shown = Dialog::new("bookmark-editor", title, theme)
+        .width(WIDTH)
+        .subtitle(ed.subtitle(app))
+        .icon_button(
+            move |p, rect| drawn.paint(p, rect.center(), rect.height(), icon_color),
+            "Change the icon",
+        )
+        .covered(app.covered)
+        .show(ctx, |ui, part| match part {
+            Part::Body => body(ui, ed, app, &problems, focus, theme),
+            Part::Footer => {
+                if ed.draft.kind != BookmarkKind::Local && test_row(ui, ed, &problems, theme) {
                     outcome = Outcome::Test(ed.bookmark());
                 }
+                clicked = dialog::actions(ui, Some("Cancel"), "Save", Kind::Primary, true, theme);
             }
         });
-    });
+    if shown.icon {
+        outcome = Outcome::ChooseIcon;
+    }
+    if clicked.primary || shown.enter {
+        ed.checked = true;
+        if problems.is_empty() {
+            outcome = Outcome::Save {
+                bookmark: ed.bookmark(),
+                is_new: ed.is_new,
+                password: SecretEdit::from(&ed.password, ed.forget_password),
+                passphrase: SecretEdit::from(&ed.passphrase, ed.forget_passphrase),
+            };
+        }
+    }
+    if clicked.cancel || shown.close {
+        outcome = Outcome::Cancel;
+    }
     if matches!(outcome, Outcome::Open) && ed.key_browse_requested() {
         outcome = Outcome::BrowseKey;
     }
@@ -466,99 +330,364 @@ impl Editor {
     pub fn draft(&self) -> &Bookmark {
         &self.draft
     }
+
+    /// Under the title: `Folder / Sub · user@host:port` (or the shell).
+    fn subtitle(&self, app: &Context) -> String {
+        let b = &self.draft;
+        let folder = normalize_folder(&b.folder).replace('/', " / ");
+        let place = match b.kind {
+            BookmarkKind::Local => {
+                let shell = b.shell.as_deref().map(str::trim).unwrap_or_default();
+                if shell.is_empty() {
+                    "Default shell".to_owned()
+                } else {
+                    app.shells
+                        .iter()
+                        .find(|(id, _)| id.eq_ignore_ascii_case(shell))
+                        .map_or_else(|| shell.to_owned(), |(_, name)| name.clone())
+                }
+            }
+            kind => {
+                let host = b.host.trim();
+                let user = b.user.trim();
+                let port = match self.port.trim() {
+                    "" if kind == BookmarkKind::Ssh => "22",
+                    "" => "23",
+                    p => p,
+                };
+                match (host, user) {
+                    ("", _) => String::new(),
+                    (h, "") => format!("{h}:{port}"),
+                    (h, u) => format!("{u}@{h}:{port}"),
+                }
+            }
+        };
+        [folder, place]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
 }
 
-/// The bookmark's icon, as a button that opens the chooser.
-fn icon_button(ui: &mut egui::Ui, ed: &Editor, app: &Context, theme: &Theme) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::Vec2::new(28.0, 22.0), egui::Sense::click());
-    let fill = if resp.hovered() {
-        theme.widget_hover.color()
-    } else {
-        theme.widget_fill.color()
-    };
-    ui.painter().rect_filled(rect, theme.radius_widget, fill);
-    let color = ed
-        .draft
-        .icon_color
-        .as_deref()
-        .and_then(icon_set::parse_color)
-        .unwrap_or(theme.text_dim.color());
-    app.icons
-        .resolve(
-            ui.ctx(),
-            ed.draft.icon.as_deref(),
-            crate::ui::sidebar::kind_icon(&ed.draft),
-        )
-        .paint(ui.painter(), rect.center(), 16.0, color);
-    resp.on_hover_text("Change the icon").clicked()
-}
-
-fn network_fields(
+/// The type row, then the two columns.
+fn body(
     ui: &mut egui::Ui,
     ed: &mut Editor,
     app: &Context,
-    show_error: &dyn Fn(&mut egui::Ui, Field, bool),
+    problems: &[(Field, String)],
+    focus: bool,
     theme: &Theme,
 ) {
-    let ssh = ed.draft.kind == BookmarkKind::Ssh;
-    ui.label("Host");
-    ui.vertical(|ui| {
-        ui.add(
-            egui::TextEdit::singleline(&mut ed.draft.host)
-                .hint_text("server.example.com or 10.0.0.5")
-                .desired_width(f32::INFINITY),
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 14.0;
+        dialog::segmented(
+            ui,
+            "bookmark-type",
+            &mut ed.draft.kind,
+            &[
+                (BookmarkKind::Ssh, "SSH"),
+                (BookmarkKind::Telnet, "Telnet"),
+                (BookmarkKind::Local, "Local shell"),
+            ],
+            330.0,
+            theme,
         );
-        show_error(ui, Field::Host, ed.checked);
+        if ed.draft.kind == BookmarkKind::Telnet {
+            dialog::warning(ui, "Unencrypted: the password is sent in clear text", theme);
+        }
     });
-    ui.end_row();
+    ui.add_space(6.0);
+    dialog::divider(ui, theme);
+    ui.add_space(8.0);
+    // The SSH form is the tallest: the others keep its height, so the footer stays put when
+    // the type changes.
+    let min_height = if ed.draft.kind == BookmarkKind::Ssh {
+        0.0
+    } else {
+        ssh_height(ui, ed, app, theme)
+    };
+    columns(ui, ed, app, problems, focus, min_height, theme);
+}
 
-    ui.label("Port");
-    ui.vertical(|ui| {
-        let default = if ssh { "22" } else { "23" };
-        ui.add(
-            egui::TextEdit::singleline(&mut ed.port)
-                .hint_text(default)
-                .desired_width(80.0),
-        );
-        show_error(ui, Field::Port, ed.checked);
-    });
-    ui.end_row();
-
-    ui.label("User");
-    ui.add(
-        egui::TextEdit::singleline(&mut ed.draft.user)
-            .hint_text(if ssh {
-                "Your Windows user name"
-            } else {
-                "Typed at the device's login: prompt"
-            })
-            .desired_width(f32::INFINITY),
+/// How tall the columns are for an SSH bookmark with a key: laid out unseen, with its own ids.
+fn ssh_height(ui: &mut egui::Ui, ed: &Editor, app: &Context, theme: &Theme) -> f32 {
+    let mut draft = ed.draft.clone();
+    draft.kind = BookmarkKind::Ssh;
+    let mut probe = Editor::from_draft(draft, ed.is_new);
+    probe.key = Some(KeySource::Vault(String::new()));
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("bookmark-editor-ssh-probe")
+            .max_rect(ui.max_rect())
+            .invisible(),
     );
-    ui.end_row();
+    columns(&mut child, &mut probe, app, &[], false, 0.0, theme);
+    child.min_rect().height()
+}
 
-    if !ssh {
-        ui.label("Login prompts").on_hover_text(
-            "How the device's prompts end, if not the usual \"login:\" / \"Password:\". \
-             Separate alternatives with |. Used when a user name or password is saved.",
-        );
-        ui.horizontal(|ui| {
-            let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-            ui.add(
-                egui::TextEdit::singleline(ed.draft.login_prompt.get_or_insert_default())
-                    .hint_text("login: | username:")
-                    .desired_width(half),
-            );
-            ui.add(
-                egui::TextEdit::singleline(ed.draft.password_prompt.get_or_insert_default())
-                    .hint_text("password:")
-                    .desired_width(half),
+fn columns(
+    ui: &mut egui::Ui,
+    ed: &mut Editor,
+    app: &Context,
+    problems: &[(Field, String)],
+    focus: bool,
+    min_height: f32,
+    theme: &Theme,
+) {
+    let width = (ui.available_width() - COLUMN_GAP) / 2.0;
+    ui.horizontal_top(|ui| {
+        ui.set_min_height(min_height);
+        ui.spacing_mut().item_spacing.x = COLUMN_GAP;
+        column(ui, width, 10.0, |ui| {
+            left_column(ui, ed, app, problems, focus, width, theme);
+        });
+        column(ui, width, 10.0, |ui| {
+            right_column(ui, ed, app, width, theme)
+        });
+    });
+}
+
+/// A top-down column `width` wide, `gap` between its rows.
+fn column<R>(ui: &mut egui::Ui, width: f32, gap: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(
+        egui::Vec2::new(width, 0.0),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing = egui::Vec2::new(8.0, gap);
+            add(ui)
+        },
+    )
+    .inner
+}
+
+/// Two fields side by side, `first` wide and the rest for the second.
+fn pair<S>(
+    ui: &mut egui::Ui,
+    state: &mut S,
+    first: f32,
+    a: impl FnOnce(&mut egui::Ui, &mut S),
+    b: impl FnOnce(&mut egui::Ui, &mut S, f32),
+) {
+    let second = ui.available_width() - first - PAIR_GAP;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = PAIR_GAP;
+        column(ui, first, 6.0, |ui| a(ui, state));
+        column(ui, second, 6.0, |ui| b(ui, state, second));
+    });
+}
+
+fn text(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f32) -> egui::Response {
+    ui.add(
+        egui::TextEdit::singleline(value)
+            .hint_text(hint)
+            .desired_width(width),
+    )
+}
+
+fn field_error(
+    ui: &mut egui::Ui,
+    ed: &Editor,
+    problems: &[(Field, String)],
+    field: Field,
+    theme: &Theme,
+) {
+    if !ed.checked {
+        return;
+    }
+    if let Some((_, message)) = problems.iter().find(|(f, _)| *f == field) {
+        dialog::error(ui, message.as_str(), theme);
+    }
+}
+
+/// Connection, then (for SSH and Telnet) Session.
+fn left_column(
+    ui: &mut egui::Ui,
+    ed: &mut Editor,
+    app: &Context,
+    problems: &[(Field, String)],
+    focus: bool,
+    width: f32,
+    theme: &Theme,
+) {
+    let kind = ed.draft.kind;
+    dialog::section(ui, "Connection", theme);
+    let half = (width - PAIR_GAP) / 2.0;
+    pair(
+        ui,
+        ed,
+        half,
+        |ui, ed| {
+            let name = dialog::labeled(ui, "Name", theme, |ui| {
+                text(ui, &mut ed.draft.name, "Defaults to the host", half)
+            });
+            if focus {
+                name.request_focus();
+            }
+            field_error(ui, ed, problems, Field::Name, theme);
+        },
+        |ui, ed, w| folder_field(ui, ed, app, w, theme),
+    );
+    if kind == BookmarkKind::Local {
+        shell_field(ui, ed, app, width, theme);
+        return;
+    }
+    let host_w = width - PORT_WIDTH - PAIR_GAP;
+    pair(
+        ui,
+        ed,
+        host_w,
+        |ui, ed| {
+            dialog::labeled(ui, "Host", theme, |ui| {
+                text(
+                    ui,
+                    &mut ed.draft.host,
+                    "server.example.com or 10.0.0.5",
+                    host_w,
+                )
+            });
+            field_error(ui, ed, problems, Field::Host, theme);
+        },
+        |ui, ed, w| {
+            let default = if kind == BookmarkKind::Ssh {
+                "22"
+            } else {
+                "23"
+            };
+            dialog::labeled(ui, "Port", theme, |ui| text(ui, &mut ed.port, default, w));
+            field_error(ui, ed, problems, Field::Port, theme);
+        },
+    );
+    let hint = if kind == BookmarkKind::Ssh {
+        "Your Windows user name"
+    } else {
+        "Typed at the device's login: prompt"
+    };
+    dialog::labeled(ui, "User", theme, |ui| {
+        text(ui, &mut ed.draft.user, hint, width)
+    });
+    ui.add_space(4.0);
+    session(ui, ed, width, theme);
+}
+
+/// Login and (for SSH) Files; for a local shell, Session.
+fn right_column(ui: &mut egui::Ui, ed: &mut Editor, app: &Context, width: f32, theme: &Theme) {
+    let kind = ed.draft.kind;
+    if kind == BookmarkKind::Local {
+        session(ui, ed, width, theme);
+        return;
+    }
+    dialog::section(ui, "Login", theme);
+    if kind == BookmarkKind::Ssh {
+        login_order(ui, ed, width, theme);
+        dialog::labeled(ui, "SSH key", theme, |ui| {
+            let picked = key_picker::show(ui, "bookmark-key", &mut ed.key, app.keys, theme);
+            if picked.browse {
+                ed.browse = true;
+            }
+        });
+    } else {
+        login_prompts(ui, ed, width, theme);
+    }
+    secrets(ui, ed, app, width, theme);
+    if kind == BookmarkKind::Ssh {
+        ui.add_space(4.0);
+        dialog::section(ui, "Files", theme);
+        dialog::labeled(ui, "File transfer", theme, |ui| {
+            dialog::segmented(
+                ui,
+                "bookmark-transfer",
+                &mut ed.draft.transfer,
+                &[
+                    (Transfer::Auto, "As in settings"),
+                    (Transfer::Sftp, "SFTP"),
+                    (Transfer::Scp, "SCP"),
+                ],
+                width,
+                theme,
             );
         });
-        ui.end_row();
+        dialog::toggle_row(
+            ui,
+            &mut ed.draft.follow_cwd,
+            "File panel follows the shell's folder",
+            "The panel opens wherever you cd",
+            theme,
+        );
     }
+}
 
-    if ssh {
-        ui.label("Log in with");
+/// How the session runs: tmux/screen and reconnecting, or a local shell's start folder.
+fn session(ui: &mut egui::Ui, ed: &mut Editor, width: f32, theme: &Theme) {
+    dialog::section(ui, "Session", theme);
+    match ed.draft.kind {
+        BookmarkKind::Ssh | BookmarkKind::Telnet => {
+            if ed.draft.kind == BookmarkKind::Ssh {
+                dialog::toggle_row(
+                    ui,
+                    &mut ed.draft.persistent_shell,
+                    "Keep the shell running on the server",
+                    "Runs in tmux or screen and reattaches after a drop",
+                    theme,
+                );
+            }
+            dialog::labeled(ui, "Reconnect", theme, |ui| {
+                let label = |v: Option<bool>| match v {
+                    None => "Default (from the settings)",
+                    Some(true) => "Automatically",
+                    Some(false) => "Only when asked",
+                };
+                dialog::dropdown("bookmark-reconnect", theme)
+                    .selected_text(label(ed.draft.auto_reconnect))
+                    .width(width)
+                    .show_ui(ui, |ui| {
+                        for v in [None, Some(true), Some(false)] {
+                            ui.selectable_value(&mut ed.draft.auto_reconnect, v, label(v));
+                        }
+                    });
+            });
+        }
+        BookmarkKind::Local => {
+            dialog::labeled(ui, "Start in", theme, |ui| {
+                text(
+                    ui,
+                    ed.draft.start_dir.get_or_insert_default(),
+                    "The start_directory setting, else home",
+                    width,
+                )
+            });
+        }
+    }
+}
+/// The folder: typed (`/` for subfolders), or picked from the ones there are.
+fn folder_field(ui: &mut egui::Ui, ed: &mut Editor, app: &Context, width: f32, theme: &Theme) {
+    dialog::labeled(ui, "Folder", theme, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let menu_w = dialog::CONTROL_HEIGHT;
+            text(ui, &mut ed.draft.folder, "Top level", width - menu_w - 6.0);
+            ui.add_enabled_ui(!app.folders.is_empty(), |ui| {
+                ui.menu_button(egui_phosphor::regular::CARET_DOWN, |ui| {
+                    ui.set_min_width(200.0);
+                    if ui.button("(Top level)").clicked() {
+                        ed.draft.folder.clear();
+                    }
+                    for f in app.folders {
+                        if ui.button(f).clicked() {
+                            ed.draft.folder = f.clone();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Pick a folder");
+            });
+        });
+    });
+}
+
+fn login_order(ui: &mut egui::Ui, ed: &mut Editor, width: f32, theme: &Theme) {
+    dialog::labeled(ui, "Log in with", theme, |ui| {
         let current = ed.draft.auth_order.clone();
         let label = LOGIN_ORDERS
             .iter()
@@ -567,9 +696,9 @@ fn network_fields(
                 || format!("Custom: {}", current.clone().unwrap_or_default()),
                 |(l, _)| (*l).to_owned(),
             );
-        egui::ComboBox::from_id_salt("bookmark-login-order")
+        dialog::dropdown("bookmark-login-order", theme)
             .selected_text(label)
-            .width(ui.available_width())
+            .width(width)
             .show_ui(ui, |ui| {
                 for (l, v) in LOGIN_ORDERS {
                     let value = v.map(str::to_owned);
@@ -581,62 +710,150 @@ fn network_fields(
                     }
                 }
             });
-        ui.end_row();
-
-        ui.label("SSH key");
-        let picked = key_picker::show(ui, "bookmark-key", &mut ed.key, app.keys, theme);
-        if picked.browse {
-            ed.browse = true;
-        }
-        ui.end_row();
-
-        ui.label("File transfer");
-        ui.horizontal(|ui| {
-            for (t, l) in [
-                (Transfer::Auto, "As in the settings"),
-                (Transfer::Sftp, "SFTP"),
-                (Transfer::Scp, "SCP"),
-            ] {
-                ui.radio_value(&mut ed.draft.transfer, t, l);
-            }
-        });
-        ui.end_row();
-
-        ui.label("");
-        ui.checkbox(
-            &mut ed.draft.follow_cwd,
-            "File panel follows the shell's folder",
-        );
-        ui.end_row();
-        ui.label("");
-        ui.checkbox(
-            &mut ed.draft.persistent_shell,
-            "Keep the shell running on the server (tmux/screen)",
-        );
-        ui.end_row();
-    }
-
-    ui.label("Reconnect");
-    egui::ComboBox::from_id_salt("bookmark-reconnect")
-        .selected_text(match ed.draft.auto_reconnect {
-            None => "Default (from the settings)",
-            Some(true) => "Automatically",
-            Some(false) => "Only when asked",
-        })
-        .show_ui(ui, |ui| {
-            ui.selectable_value(
-                &mut ed.draft.auto_reconnect,
-                None,
-                "Default (from the settings)",
-            );
-            ui.selectable_value(&mut ed.draft.auto_reconnect, Some(true), "Automatically");
-            ui.selectable_value(&mut ed.draft.auto_reconnect, Some(false), "Only when asked");
-        });
-    ui.end_row();
+    });
 }
 
-fn local_fields(ui: &mut egui::Ui, ed: &mut Editor, app: &Context) {
-    ui.label("Shell");
+/// Telnet: how the device's prompts end, if not the usual ones.
+fn login_prompts(ui: &mut egui::Ui, ed: &mut Editor, width: f32, theme: &Theme) {
+    let half = (width - PAIR_GAP) / 2.0;
+    pair(
+        ui,
+        ed,
+        half,
+        |ui, ed| {
+            dialog::labeled(ui, "Login prompt", theme, |ui| {
+                text(
+                    ui,
+                    ed.draft.login_prompt.get_or_insert_default(),
+                    "login: | username:",
+                    half,
+                )
+            });
+        },
+        |ui, ed, w| {
+            dialog::labeled(ui, "Password prompt", theme, |ui| {
+                text(
+                    ui,
+                    ed.draft.password_prompt.get_or_insert_default(),
+                    "password:",
+                    w,
+                )
+            });
+        },
+    );
+    dialog::note(
+        ui,
+        "Only if the device's prompts end differently. Separate alternatives with |.",
+        theme,
+    );
+}
+
+/// The password (and the key's passphrase), kept in the vault.
+fn secrets(ui: &mut egui::Ui, ed: &mut Editor, app: &Context, width: f32, theme: &Theme) {
+    let ssh = ed.draft.kind == BookmarkKind::Ssh;
+    let hint = if ssh {
+        "Not saved: asked when connecting"
+    } else {
+        "Typed at the device's Password: prompt"
+    };
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        secret_field(
+            ui,
+            "Password",
+            hint,
+            &mut ed.password,
+            ed.draft.password_saved,
+            &mut ed.forget_password,
+            width,
+            theme,
+        );
+        // Once one is saved the field's hint says so.
+        if !ed.draft.password_saved {
+            dialog::note(
+                ui,
+                "Saved in the encrypted vault, never in the bookmarks file.",
+                theme,
+            );
+        }
+        if ssh && !ed.password.is_empty() {
+            dialog::note(
+                ui,
+                "Tip: an SSH key (ideally in an agent) is safer than a saved password.",
+                theme,
+            );
+        }
+    });
+    if ssh && ed.key.is_some() {
+        secret_field(
+            ui,
+            "Key passphrase",
+            "Not saved: asked when the key is used",
+            &mut ed.passphrase,
+            ed.draft.passphrase_saved,
+            &mut ed.forget_passphrase,
+            width,
+            theme,
+        );
+    }
+    let setting_secret = !ed.password.is_empty() || !ed.passphrase.is_empty();
+    if setting_secret && !app.vault_open {
+        dialog::note(
+            ui,
+            "Saving asks for your master password (or sets one up).",
+            theme,
+        );
+    }
+}
+
+/// A secret: a field to type one in, with Forget when one is saved (and Undo after that).
+#[allow(clippy::too_many_arguments)]
+fn secret_field(
+    ui: &mut egui::Ui,
+    label: &str,
+    hint: &str,
+    text: &mut Zeroizing<String>,
+    saved: bool,
+    forget: &mut bool,
+    width: f32,
+    theme: &Theme,
+) {
+    dialog::labeled(ui, label, theme, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let (hint, action) = if *forget {
+                (
+                    "Will be forgotten when you save",
+                    Some(("Undo", Kind::Normal)),
+                )
+            } else if saved && text.is_empty() {
+                (
+                    "Saved: type a new one to replace it",
+                    Some(("Forget", Kind::Danger)),
+                )
+            } else {
+                (hint, None)
+            };
+            let button_w = if action.is_some() { 84.0 + 6.0 } else { 0.0 };
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut **text)
+                    .password(true)
+                    .hint_text(hint)
+                    .desired_width(width - button_w),
+            );
+            if edit.changed() && !text.is_empty() {
+                *forget = false;
+            }
+            if let Some((label, kind)) = action
+                && dialog::button(ui, None, label, kind, true, theme).clicked()
+            {
+                *forget = !*forget;
+            }
+        });
+    });
+}
+
+fn shell_field(ui: &mut egui::Ui, ed: &mut Editor, app: &Context, width: f32, theme: &Theme) {
     let current = ed.draft.shell.clone().unwrap_or_default();
     let label = if current.is_empty() {
         "Default shell".to_owned()
@@ -646,10 +863,10 @@ fn local_fields(ui: &mut egui::Ui, ed: &mut Editor, app: &Context) {
             .find(|(id, _)| id.eq_ignore_ascii_case(&current))
             .map_or(current.clone(), |(_, name)| name.clone())
     };
-    ui.vertical(|ui| {
-        egui::ComboBox::from_id_salt("bookmark-shell")
+    dialog::labeled(ui, "Shell", theme, |ui| {
+        dialog::dropdown("bookmark-shell", theme)
             .selected_text(label)
-            .width(ui.available_width())
+            .width(width)
             .show_ui(ui, |ui| {
                 if ui
                     .selectable_label(current.is_empty(), "Default shell")
@@ -666,64 +883,64 @@ fn local_fields(ui: &mut egui::Ui, ed: &mut Editor, app: &Context) {
                     }
                 }
             });
-        let mut text = ed.draft.shell.clone().unwrap_or_default();
-        if ui
-            .add(
-                egui::TextEdit::singleline(&mut text)
-                    .hint_text("or a program's path")
-                    .desired_width(f32::INFINITY),
-            )
-            .changed()
-        {
-            ed.draft.shell = Some(text);
-        }
     });
-    ui.end_row();
-
-    ui.label("Start in");
-    let mut dir = ed.draft.start_dir.clone().unwrap_or_default();
-    if ui
-        .add(
-            egui::TextEdit::singleline(&mut dir)
-                .hint_text("Default: the start_directory setting, else home")
-                .desired_width(f32::INFINITY),
+    dialog::labeled(ui, "Or a program", theme, |ui| {
+        text(
+            ui,
+            ed.draft.shell.get_or_insert_default(),
+            "A program's path, e.g. C:\\tools\\nu.exe",
+            width,
         )
-        .changed()
-    {
-        ed.draft.start_dir = Some(dir);
-    }
-    ui.end_row();
+    });
 }
 
-/// A secret: saved (with Change / Forget) or a field to type one in.
-fn secret_row(
-    ui: &mut egui::Ui,
-    label: &str,
-    hint: &str,
-    text: &mut Zeroizing<String>,
-    saved: bool,
-    forget: &mut bool,
-    dim: egui::Color32,
-) {
-    ui.horizontal(|ui| {
-        ui.add_sized([110.0, 20.0], egui::Label::new(label));
-        if saved && !*forget && text.is_empty() {
-            ui.label(egui::RichText::new("Saved ✔").color(dim));
-            if ui.small_button("Forget").clicked() {
-                *forget = true;
-            }
-            ui.label(egui::RichText::new("or type a new one:").color(dim).small());
+/// "Test connection" and how it went, at the footer's left.
+fn test_row(ui: &mut egui::Ui, ed: &Editor, problems: &[(Field, String)], theme: &Theme) -> bool {
+    let running = ed.test == Some(TestState::Running);
+    let can_test = !running
+        && !problems
+            .iter()
+            .any(|(f, _)| matches!(f, Field::Host | Field::Port));
+    let clicked = dialog::button(
+        ui,
+        Some(egui_phosphor::regular::ARROW_RIGHT),
+        "Test connection",
+        Kind::Normal,
+        can_test,
+        theme,
+    )
+    .on_hover_text("Checks that the server answers; doesn't log in")
+    .clicked();
+    // Leave room for Cancel and Save.
+    let room = ui.available_width() - 200.0;
+    if room > 40.0 {
+        let (text, color) = match &ed.test {
+            None => (None, theme.text_dim),
+            Some(TestState::Running) => (Some("Testing…".to_owned()), theme.text_dim),
+            Some(TestState::Done(Ok(msg))) => (Some(format!("● {msg}")), theme.success),
+            Some(TestState::Done(Err(msg))) => (Some(format!("✖ {msg}")), theme.danger),
+        };
+        if let Some(text) = text {
+            ui.allocate_ui(egui::Vec2::new(room, dialog::CONTROL_HEIGHT), |ui| {
+                ui.horizontal_centered(|ui| {
+                    if running {
+                        ui.spinner();
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&text)
+                                .font(theme.caption_font())
+                                .color(color.color())
+                                .strong(),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(&text);
+                });
+            });
         }
-        let edit = ui.add(
-            egui::TextEdit::singleline(&mut **text)
-                .password(true)
-                .hint_text(if *forget { "Will be forgotten" } else { hint })
-                .desired_width(f32::INFINITY),
-        );
-        if edit.changed() && !text.is_empty() {
-            *forget = false;
-        }
-    });
+    }
+    clicked
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ use zeroize::Zeroizing;
 
 use crate::keys::catalog::{self, KeyCatalog, KeyInfo, KeySource};
 use crate::keys::generate::KeyKind;
+use crate::ui::dialog::{self, Dialog, Kind, Part};
 use crate::ui::theme::Theme;
 use crate::vault::manager::Status as VaultStatus;
 
@@ -142,48 +143,71 @@ pub fn show(
     theme: &Theme,
 ) -> Option<Action> {
     let mut action = None;
-    let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    egui::Modal::new(egui::Id::unique("climinal-key-manager")).show(ctx, |ui| {
-        ui.set_width(640.0);
-        if let Some(form) = state.form.as_mut() {
-            let busy = state.working.is_some();
-            match generate_form(ui, form, catalog, vault, busy, theme) {
-                FormOutcome::Open => {}
-                FormOutcome::Cancel => {
-                    state.form = None;
-                    state.error = None;
+    let busy = state.working.is_some();
+    let form_open = state.form.is_some();
+    let (title, subtitle) = if form_open {
+        ("Generate a key", "")
+    } else {
+        (
+            "SSH keys",
+            "Keys in ~/.ssh are used where they are; imported and generated ones are kept in \
+             the vault.",
+        )
+    };
+    let mut ready = false;
+    let mut clicked = dialog::Actions::default();
+    let shown = Dialog::new("key-manager", title, theme)
+        .width(600.0)
+        .subtitle(subtitle)
+        .icon(dialog::glyph(
+            egui_phosphor::regular::KEY,
+            theme.accent.color(),
+            theme,
+        ))
+        .show(ctx, |ui, part| match part {
+            Part::Body => {
+                if let Some(form) = state.form.as_mut() {
+                    ready = generate_form(ui, form, catalog, vault, busy, theme);
+                } else {
+                    action = list(ui, state, catalog, vault, theme);
                 }
-                FormOutcome::Generate(request) => {
-                    state.error = None;
-                    action = Some(Action::Generate(request));
+                if let Some(e) = &state.error {
+                    dialog::error(ui, e.as_str(), theme);
                 }
             }
-            if esc && !busy {
-                state.form = None;
+            Part::Footer => {
+                if let Some(w) = &state.working {
+                    ui.spinner();
+                    dialog::note(ui, w.as_str(), theme);
+                }
+                clicked = if form_open {
+                    let cancel = (!busy).then_some("Cancel");
+                    dialog::actions(ui, cancel, "Generate", Kind::Primary, ready, theme)
+                } else {
+                    dialog::actions(ui, None, "Close", Kind::Primary, true, theme)
+                };
             }
-        } else {
-            action = list(ui, state, catalog, vault, theme);
-            if esc && action.is_none() && state.confirm_delete.take().is_none() {
-                action = Some(Action::Close);
-            }
-        }
-        footer(ui, state, theme);
-    });
-    action
-}
-
-fn footer(ui: &mut egui::Ui, state: &KeyManager, theme: &Theme) {
-    if let Some(e) = &state.error {
-        ui.add_space(4.0);
-        ui.colored_label(theme.danger.color(), e);
-    }
-    if let Some(w) = &state.working {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(RichText::new(w).color(theme.text_dim.color()));
         });
+    if let Some(form) = state.form.as_mut() {
+        if (clicked.primary || shown.enter) && ready {
+            state.error = None;
+            action = Some(Action::Generate(GenerateRequest {
+                kind: form.kind,
+                name: form.name.clone(),
+                comment: form.comment.trim().to_owned(),
+                passphrase: std::mem::replace(&mut form.passphrase, field()),
+                to_vault: form.to_vault,
+            }));
+            form.repeat = field();
+        } else if (clicked.cancel || shown.close) && !busy {
+            // Back to the list.
+            state.form = None;
+            state.error = None;
+        }
+    } else if clicked.primary || (shown.close && state.confirm_delete.take().is_none()) {
+        action = Some(Action::Close);
     }
+    action
 }
 
 fn list(
@@ -196,35 +220,27 @@ fn list(
     let mut action = None;
     let unlocked = vault == Some(VaultStatus::Unlocked);
     ui.horizontal(|ui| {
-        ui.heading("SSH keys");
-        if catalog.scanning() {
-            ui.spinner();
-        }
-    });
-    ui.label(
-        RichText::new(
-            "Keys in ~/.ssh are used where they are. Imported and generated keys are kept \
-             in the vault, encrypted with your master password.",
-        )
-        .color(theme.text_dim.color()),
-    );
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        if ui.button("Generate a key…").clicked() {
+        let plus = egui_phosphor::regular::PLUS;
+        if dialog::button(ui, Some(plus), "Generate a key…", Kind::Normal, true, theme).clicked()
+        {
             state.error = None;
             state.form = Some(GenerateForm::new(catalog, unlocked));
         }
-        let import = ui.add_enabled(unlocked, egui::Button::new("Import a key file…"));
+        let import = dialog::button(
+            ui,
+            Some(egui_phosphor::regular::DOWNLOAD_SIMPLE),
+            "Import a key file…",
+            Kind::Normal,
+            unlocked,
+            theme,
+        );
         let import = if unlocked {
             import
         } else {
-            import.on_disabled_hover_text("Unlock the vault first: imported keys are kept there.")
+            import.on_hover_text("Unlock the vault first: imported keys are kept there.")
         };
         if import.clicked() {
             action = Some(Action::Import);
-        }
-        if ui.button("Refresh").clicked() {
-            action = Some(Action::Rescan);
         }
         let unlock = match vault {
             Some(VaultStatus::Locked) => Some("Unlock the vault…"),
@@ -232,21 +248,44 @@ fn list(
             _ => None,
         };
         if let Some(label) = unlock
-            && ui.button(label).clicked()
+            && dialog::button(
+                ui,
+                Some(egui_phosphor::regular::LOCK_KEY),
+                label,
+                Kind::Normal,
+                true,
+                theme,
+            )
+            .clicked()
         {
             action = Some(Action::Unlock);
         }
+        if dialog::button(
+            ui,
+            Some(egui_phosphor::regular::ARROW_CLOCKWISE),
+            "Refresh",
+            Kind::Normal,
+            true,
+            theme,
+        )
+        .clicked()
+        {
+            action = Some(Action::Rescan);
+        }
+        if catalog.scanning() {
+            ui.spinner();
+        }
     });
-    ui.add_space(6.0);
     let keys: Vec<&KeyInfo> = catalog.keys().collect();
     egui::ScrollArea::vertical()
-        .max_height(380.0)
+        .max_height(360.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             if keys.is_empty() && !catalog.scanning() {
-                ui.label(
-                    RichText::new("No keys yet. Generate one, or import a key file.")
-                        .color(theme.text_dim.color()),
+                dialog::note(
+                    ui,
+                    "No keys yet. Generate one, or import a key file.",
+                    theme,
                 );
             }
             for info in keys {
@@ -255,15 +294,8 @@ fn list(
                 }
             }
         });
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        if ui.button("Close").clicked() {
-            action = Some(Action::Close);
-        }
-    });
     action
 }
-
 fn key_row(
     ui: &mut egui::Ui,
     state: &mut KeyManager,
@@ -375,12 +407,7 @@ fn key_row(
     action
 }
 
-enum FormOutcome {
-    Open,
-    Cancel,
-    Generate(GenerateRequest),
-}
-
+/// The generate form; returns whether it can generate.
 fn generate_form(
     ui: &mut egui::Ui,
     form: &mut GenerateForm,
@@ -388,44 +415,44 @@ fn generate_form(
     vault: Option<VaultStatus>,
     busy: bool,
     theme: &Theme,
-) -> FormOutcome {
+) -> bool {
     let unlocked = vault == Some(VaultStatus::Unlocked);
     if !unlocked {
         form.to_vault = false;
     }
-    ui.heading("Generate a key");
-    ui.add_space(4.0);
+    let width = ui.available_width();
     ui.add_enabled_ui(!busy, |ui| {
-        ui.label("Type");
-        ui.horizontal(|ui| {
-            for kind in KeyKind::ALL {
-                if ui.radio(form.kind == kind, kind.label()).clicked() && form.kind != kind {
-                    form.kind = kind;
+        dialog::labeled(ui, "Type", theme, |ui| {
+            let mut kind = form.kind;
+            let options: Vec<(KeyKind, &str)> =
+                KeyKind::ALL.iter().map(|k| (*k, k.label())).collect();
+            if dialog::segmented(ui, "key-kind", &mut kind, &options, width, theme) {
+                form.kind = kind;
+                form.suggest_name(catalog);
+            }
+        });
+        dialog::labeled(ui, "Keep it", theme, |ui| {
+            if unlocked {
+                let mut to_vault = form.to_vault;
+                let options = [
+                    (true, "In the vault (encrypted)"),
+                    (false, "As a file in ~/.ssh"),
+                ];
+                if dialog::segmented(ui, "key-place", &mut to_vault, &options, width, theme) {
+                    form.to_vault = to_vault;
                     form.suggest_name(catalog);
                 }
+            } else {
+                dialog::note(
+                    ui,
+                    "As a file in ~/.ssh (unlock the vault to keep keys in it)",
+                    theme,
+                );
             }
         });
-        ui.add_space(4.0);
-        ui.label("Keep it");
-        ui.horizontal(|ui| {
-            let vault_radio = ui.add_enabled(
-                unlocked,
-                egui::RadioButton::new(form.to_vault, "In the vault (encrypted)"),
-            );
-            let vault_radio =
-                vault_radio.on_disabled_hover_text("Unlock the vault to keep keys in it.");
-            if vault_radio.clicked() && !form.to_vault {
-                form.to_vault = true;
-                form.suggest_name(catalog);
-            }
-            if ui.radio(!form.to_vault, "As a file in ~/.ssh").clicked() && form.to_vault {
-                form.to_vault = false;
-                form.suggest_name(catalog);
-            }
+        let name = dialog::labeled(ui, "Name", theme, |ui| {
+            ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(f32::INFINITY))
         });
-        ui.add_space(4.0);
-        ui.label("Name");
-        let name = ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(f32::INFINITY));
         if !form.focused {
             name.request_focus();
             form.focused = true;
@@ -433,17 +460,19 @@ fn generate_form(
         if name.changed() {
             form.name_edited = true;
         }
-        ui.label("Comment");
-        ui.add(egui::TextEdit::singleline(&mut form.comment).desired_width(f32::INFINITY));
-        ui.label(if form.to_vault {
+        dialog::labeled(ui, "Comment", theme, |ui| {
+            ui.add(egui::TextEdit::singleline(&mut form.comment).desired_width(f32::INFINITY))
+        });
+        let label = if form.to_vault {
             "Passphrase (optional: the vault already encrypts the key)"
         } else {
             "Passphrase (recommended for key files)"
-        });
-        secret(ui, &mut form.passphrase);
+        };
+        dialog::labeled(ui, label, theme, |ui| secret(ui, &mut form.passphrase));
         if !form.passphrase.is_empty() {
-            ui.label("Repeat the passphrase");
-            secret(ui, &mut form.repeat);
+            dialog::labeled(ui, "Repeat the passphrase", theme, |ui| {
+                secret(ui, &mut form.repeat)
+            });
         }
     });
     let name_error = catalog::check_name(&form.name).err().or_else(|| {
@@ -454,44 +483,16 @@ fn generate_form(
     if let Some(e) = &name_error
         && !form.name.is_empty()
     {
-        ui.colored_label(theme.danger.color(), e);
+        dialog::error(ui, e.as_str(), theme);
     }
     if mismatch && !form.repeat.is_empty() {
-        ui.colored_label(theme.danger.color(), "The passphrases don't match.");
+        dialog::error(ui, "The passphrases don't match.", theme);
     }
     if form.kind == KeyKind::Rsa4096 {
-        ui.label(
-            RichText::new("RSA keys take a few seconds to generate.")
-                .small()
-                .color(theme.text_dim.color()),
-        );
+        dialog::note(ui, "RSA keys take a few seconds to generate.", theme);
     }
-    ui.add_space(8.0);
-    let ready = name_error.is_none() && !mismatch && !busy;
-    let mut outcome = FormOutcome::Open;
-    ui.horizontal(|ui| {
-        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if ui
-            .add_enabled(ready, egui::Button::new("Generate"))
-            .clicked()
-            || (ready && enter)
-        {
-            outcome = FormOutcome::Generate(GenerateRequest {
-                kind: form.kind,
-                name: form.name.clone(),
-                comment: form.comment.trim().to_owned(),
-                passphrase: std::mem::replace(&mut form.passphrase, field()),
-                to_vault: form.to_vault,
-            });
-            form.repeat = field();
-        }
-        if ui.add_enabled(!busy, egui::Button::new("Cancel")).clicked() {
-            outcome = FormOutcome::Cancel;
-        }
-    });
-    outcome
+    name_error.is_none() && !mismatch && !busy
 }
-
 fn secret(ui: &mut egui::Ui, text: &mut Zeroizing<String>) {
     ui.add(
         egui::TextEdit::singleline(&mut **text)

@@ -6,6 +6,7 @@ use std::time::Instant;
 use eframe::egui::{self, RichText, Vec2};
 use zeroize::Zeroizing;
 
+use crate::ui::dialog::{self, Dialog, Kind, Part};
 use crate::ui::theme::Theme;
 use crate::vault::manager::{Job, VaultManager};
 use crate::vault::strength::{self, Strength};
@@ -142,189 +143,233 @@ pub fn show(
     if let Some(wait) = retry_in {
         ctx.request_repaint_after(wait.min(std::time::Duration::from_millis(250)));
     }
-    let mut outcome = Outcome::Open;
-    let (enter, esc) = ctx.input(|i| {
-        (
-            i.key_pressed(egui::Key::Enter),
-            i.key_pressed(egui::Key::Escape),
+    let reset = matches!(dialog, VaultDialog::Reset { .. });
+    let (title, primary, working) = match dialog {
+        VaultDialog::Setup { .. } => (
+            "Create a master password",
+            "Create vault",
+            "Setting up encryption for this PC…",
+        ),
+        VaultDialog::Unlock { .. } => ("Unlock saved passwords", "Unlock", "Unlocking…"),
+        VaultDialog::Change { .. } => (
+            "Change the master password",
+            "Change password",
+            "Re-encrypting…",
+        ),
+        VaultDialog::Import { .. } => ("Import a vault backup", "Import", "Importing…"),
+        VaultDialog::Reset { .. } => ("Delete all saved passwords?", "Delete saved passwords", ""),
+    };
+    let subtitle = match dialog {
+        VaultDialog::Import { backup, .. } => backup.display().to_string(),
+        _ => String::new(),
+    };
+    let icon = if reset {
+        dialog::glyph(egui_phosphor::regular::TRASH, theme.danger.color(), theme)
+    } else {
+        dialog::glyph(
+            egui_phosphor::regular::LOCK_KEY,
+            theme.accent.color(),
+            theme,
         )
-    });
-    egui::Modal::new(egui::Id::unique("climinal-vault-dialog")).show(ctx, |ui| {
-        ui.set_width(400.0);
+    };
+    let mut ready = false;
+    let mut clicked = dialog::Actions::default();
+    let shown = Dialog::new("vault", title, theme)
+        .width(400.0)
+        .subtitle(subtitle)
+        .danger(reset)
+        .icon(icon)
+        .show(ctx, |ui, part| match part {
+            Part::Body => ready = body(ui, dialog, vault, busy, retry_in, theme),
+            Part::Footer => {
+                if busy {
+                    ui.spinner();
+                    dialog::note(ui, working, theme);
+                }
+                let kind = if reset { Kind::Danger } else { Kind::Primary };
+                clicked = dialog::actions(ui, Some("Cancel"), primary, kind, ready || reset, theme);
+            }
+        });
+    if reset {
+        // Enter and Esc both keep the vault.
+        if clicked.primary {
+            return Outcome::Reset;
+        }
+        if clicked.cancel || shown.close || shown.enter {
+            return Outcome::Close;
+        }
+        return Outcome::Open;
+    }
+    if clicked.primary || (shown.enter && ready) {
         match dialog {
             VaultDialog::Setup {
                 password,
                 repeat,
-                strength: st,
                 error,
-                focused,
+                ..
             } => {
-                ui.heading("Create a master password");
-                ui.label(
-                    "Saved passwords are encrypted with this password. It isn't stored \
-                     anywhere, so only you can unlock them.",
-                );
-                ui.add_space(6.0);
-                ui.label("Master password");
-                let r = secret_field(ui, password, !busy, focused);
-                if r.changed() {
-                    *st = strength::check(password);
-                }
-                meter(ui, st, password.is_empty(), theme);
-                ui.label("Repeat it");
-                secret_field(ui, repeat, !busy, &mut true);
-                let mismatch = !repeat.is_empty() && **repeat != **password;
-                if mismatch {
-                    ui.colored_label(theme.danger.color(), "The passwords don't match.");
-                }
-                ui.add_space(6.0);
-                ui.colored_label(
-                    theme.warning.color(),
-                    "If you forget the master password, saved passwords cannot be recovered. \
-                     Bookmarks are not affected.",
-                );
-                show_error(ui, error, theme);
-                let ready = st.acceptable() && !repeat.is_empty() && !mismatch && !busy;
-                let (ok, cancel) = buttons(
-                    ui,
-                    "Create vault",
-                    ready,
-                    busy,
-                    "Setting up encryption for this PC…",
-                    theme,
-                );
-                if ok || (enter && ready) {
-                    *error = None;
-                    vault.create(std::mem::replace(password, field()));
-                    *repeat = field();
-                }
-                if cancel || esc {
-                    outcome = Outcome::Close;
-                }
+                *error = None;
+                vault.create(std::mem::replace(password, field()));
+                *repeat = field();
             }
             VaultDialog::Unlock {
-                password,
-                error,
-                focused,
+                password, error, ..
             } => {
-                ui.heading("Unlock saved passwords");
-                ui.label("Enter your master password.");
-                ui.add_space(6.0);
-                secret_field(ui, password, !busy, focused);
-                show_error(ui, error, theme);
-                if let Some(wait) = retry_in {
-                    ui.colored_label(
-                        theme.text_dim.color(),
-                        format!("You can try again in {} s.", wait.as_secs() + 1),
-                    );
-                }
-                let ready = !password.is_empty() && !busy && retry_in.is_none();
-                let (ok, cancel) = buttons(ui, "Unlock", ready, busy, "Unlocking…", theme);
-                if ok || (enter && ready) {
-                    *error = None;
-                    vault.unlock(std::mem::replace(password, field()));
-                }
-                if cancel || esc {
-                    outcome = Outcome::Close;
-                }
+                *error = None;
+                vault.unlock(std::mem::replace(password, field()));
             }
             VaultDialog::Change {
                 current,
                 password,
                 repeat,
-                strength: st,
                 error,
-                focused,
+                ..
             } => {
-                ui.heading("Change the master password");
-                ui.label("Current master password");
-                secret_field(ui, current, !busy, focused);
-                ui.label("New master password");
-                if secret_field(ui, password, !busy, &mut true).changed() {
-                    *st = strength::check(password);
-                }
-                meter(ui, st, password.is_empty(), theme);
-                ui.label("Repeat the new password");
-                secret_field(ui, repeat, !busy, &mut true);
-                let mismatch = !repeat.is_empty() && **repeat != **password;
-                if mismatch {
-                    ui.colored_label(theme.danger.color(), "The new passwords don't match.");
-                }
-                show_error(ui, error, theme);
-                let ready = !current.is_empty()
-                    && st.acceptable()
-                    && !repeat.is_empty()
-                    && !mismatch
-                    && !busy;
-                let (ok, cancel) =
-                    buttons(ui, "Change password", ready, busy, "Re-encrypting…", theme);
-                if ok || (enter && ready) {
-                    *error = None;
-                    vault.change_password(
-                        std::mem::replace(current, field()),
-                        std::mem::replace(password, field()),
-                    );
-                    *repeat = field();
-                }
-                if cancel || esc {
-                    outcome = Outcome::Close;
-                }
+                *error = None;
+                vault.change_password(
+                    std::mem::replace(current, field()),
+                    std::mem::replace(password, field()),
+                );
+                *repeat = field();
             }
             VaultDialog::Import {
                 backup,
                 password,
                 error,
-                focused,
+                ..
             } => {
-                ui.heading("Import a vault backup");
-                ui.label(RichText::new(backup.display().to_string()).monospace());
-                ui.add_space(6.0);
-                ui.label("Master password of the backup");
-                secret_field(ui, password, !busy, focused);
-                if vault.path().exists() {
-                    ui.colored_label(
-                        theme.warning.color(),
-                        "This replaces the saved passwords on this PC (the current vault is kept \
-                         as vault.bin.bak).",
-                    );
-                }
-                show_error(ui, error, theme);
-                let ready = !password.is_empty() && !busy;
-                let (ok, cancel) = buttons(ui, "Import", ready, busy, "Importing…", theme);
-                if ok || (enter && ready) {
-                    *error = None;
-                    vault.import(backup.clone(), std::mem::replace(password, field()));
-                }
-                if cancel || esc {
-                    outcome = Outcome::Close;
-                }
+                *error = None;
+                vault.import(backup.clone(), std::mem::replace(password, field()));
             }
-            VaultDialog::Reset { error } => {
-                ui.heading(
-                    RichText::new("Delete all saved passwords?").color(theme.danger.color()),
-                );
-                ui.label(
-                    "This deletes the vault with every saved password and passphrase. \
-                     Bookmarks are kept. It can't be undone.",
-                );
-                show_error(ui, error, theme);
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let delete = egui::Button::new(
-                        RichText::new("Delete saved passwords").color(theme.danger.color()),
-                    );
-                    if ui.add(delete).clicked() {
-                        outcome = Outcome::Reset;
-                    }
-                    // Enter and Esc both keep the vault.
-                    if ui.button("Cancel").clicked() || enter || esc {
-                        outcome = Outcome::Close;
-                    }
-                });
-            }
+            VaultDialog::Reset { .. } => {}
         }
-    });
-    outcome
+    }
+    if clicked.cancel || shown.close {
+        return Outcome::Close;
+    }
+    Outcome::Open
+}
+
+/// The fields; returns whether the primary action can go ahead.
+fn body(
+    ui: &mut egui::Ui,
+    dialog: &mut VaultDialog,
+    vault: &VaultManager,
+    busy: bool,
+    retry_in: Option<std::time::Duration>,
+    theme: &Theme,
+) -> bool {
+    match dialog {
+        VaultDialog::Setup {
+            password,
+            repeat,
+            strength: st,
+            error,
+            focused,
+        } => {
+            dialog::note(
+                ui,
+                "Saved passwords are encrypted with this password. It isn't stored anywhere, \
+                 so only you can unlock them.",
+                theme,
+            );
+            dialog::labeled(ui, "Master password", theme, |ui| {
+                if secret_field(ui, password, !busy, focused).changed() {
+                    *st = strength::check(password);
+                }
+            });
+            meter(ui, st, password.is_empty(), theme);
+            dialog::labeled(ui, "Repeat it", theme, |ui| {
+                secret_field(ui, repeat, !busy, &mut true)
+            });
+            let mismatch = !repeat.is_empty() && **repeat != **password;
+            if mismatch {
+                dialog::error(ui, "The passwords don't match.", theme);
+            }
+            dialog::warning(
+                ui,
+                "If you forget it, saved passwords can't be recovered. Bookmarks are kept.",
+                theme,
+            );
+            show_error(ui, error, theme);
+            st.acceptable() && !repeat.is_empty() && !mismatch && !busy
+        }
+        VaultDialog::Unlock {
+            password,
+            error,
+            focused,
+        } => {
+            dialog::labeled(ui, "Master password", theme, |ui| {
+                secret_field(ui, password, !busy, focused)
+            });
+            show_error(ui, error, theme);
+            if let Some(wait) = retry_in {
+                dialog::note(
+                    ui,
+                    format!("You can try again in {} s.", wait.as_secs() + 1),
+                    theme,
+                );
+            }
+            !password.is_empty() && !busy && retry_in.is_none()
+        }
+        VaultDialog::Change {
+            current,
+            password,
+            repeat,
+            strength: st,
+            error,
+            focused,
+        } => {
+            dialog::labeled(ui, "Current master password", theme, |ui| {
+                secret_field(ui, current, !busy, focused)
+            });
+            dialog::labeled(ui, "New master password", theme, |ui| {
+                if secret_field(ui, password, !busy, &mut true).changed() {
+                    *st = strength::check(password);
+                }
+            });
+            meter(ui, st, password.is_empty(), theme);
+            dialog::labeled(ui, "Repeat the new password", theme, |ui| {
+                secret_field(ui, repeat, !busy, &mut true)
+            });
+            let mismatch = !repeat.is_empty() && **repeat != **password;
+            if mismatch {
+                dialog::error(ui, "The new passwords don't match.", theme);
+            }
+            show_error(ui, error, theme);
+            !current.is_empty() && st.acceptable() && !repeat.is_empty() && !mismatch && !busy
+        }
+        VaultDialog::Import {
+            password,
+            error,
+            focused,
+            ..
+        } => {
+            dialog::labeled(ui, "Master password of the backup", theme, |ui| {
+                secret_field(ui, password, !busy, focused)
+            });
+            if vault.path().exists() {
+                dialog::warning(
+                    ui,
+                    "This replaces the saved passwords on this PC (the current vault is kept \
+                     as vault.bin.bak).",
+                    theme,
+                );
+            }
+            show_error(ui, error, theme);
+            !password.is_empty() && !busy
+        }
+        VaultDialog::Reset { error } => {
+            dialog::note(
+                ui,
+                "This deletes the vault with every saved password and passphrase. Bookmarks \
+                 are kept. It can't be undone.",
+                theme,
+            );
+            show_error(ui, error, theme);
+            false
+        }
+    }
 }
 
 fn secret_field(
@@ -376,35 +421,13 @@ fn meter(ui: &mut egui::Ui, st: &Strength, empty: bool, theme: &Theme) {
         ui.label(
             RichText::new(&st.advice)
                 .small()
-                .color(theme.text_dim.color()),
+                .color(theme.dialog_text_dim.color()),
         );
     }
 }
 
 fn show_error(ui: &mut egui::Ui, error: &Option<String>, theme: &Theme) {
     if let Some(e) = error {
-        ui.colored_label(theme.danger.color(), e);
+        dialog::error(ui, e.as_str(), theme);
     }
-}
-
-/// The confirm and Cancel buttons, or a spinner with `working` while busy.
-fn buttons(
-    ui: &mut egui::Ui,
-    ok: &str,
-    ready: bool,
-    busy: bool,
-    working: &str,
-    theme: &Theme,
-) -> (bool, bool) {
-    ui.add_space(8.0);
-    let mut clicked = (false, false);
-    ui.horizontal(|ui| {
-        clicked.0 = ui.add_enabled(ready, egui::Button::new(ok)).clicked();
-        clicked.1 = ui.button("Cancel").clicked();
-        if busy {
-            ui.spinner();
-            ui.label(RichText::new(working).color(theme.text_dim.color()));
-        }
-    });
-    clicked
 }

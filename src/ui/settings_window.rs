@@ -9,6 +9,7 @@ use eframe::egui::{self, RichText};
 use crate::config::bookmarks::Transfer;
 use crate::config::settings::{DEFAULT_KEYBINDINGS, Settings};
 use crate::transfer::queue::MAX_PARALLEL;
+use crate::ui::dialog::{self, Dialog, Kind, Part};
 use crate::ui::fonts;
 use crate::ui::theme::Theme;
 use crate::vault::manager::Status as VaultStatus;
@@ -156,8 +157,8 @@ const CURSORS: [(&str, &str); 3] = [
 
 const BACKDROPS: [(&str, &str); 4] = [
     ("auto", "Automatic"),
-    ("acrylic", "Acrylic (blurred)"),
-    ("mica", "Mica (tinted)"),
+    ("acrylic", "Acrylic"),
+    ("mica", "Mica"),
     ("none", "None"),
 ];
 
@@ -169,72 +170,107 @@ pub fn show(
     theme: &Theme,
 ) -> Outcome {
     let mut outcome = Outcome::Open;
-    let mut open = true;
-    egui::Window::new("Settings")
-        .id(egui::Id::unique("climinal-settings"))
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .fixed_size([660.0, 440.0])
-        .pivot(egui::Align2::CENTER_CENTER)
-        .default_pos(ctx.content_rect().center())
-        .show(ctx, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(130.0);
-                    for page in Page::ALL {
-                        let text = format!("{}  {}", page.icon(), page.label());
-                        if ui
-                            .add_sized(
-                                [130.0, 26.0],
-                                egui::Button::selectable(win.page == page, text).right_text(""),
-                            )
-                            .clicked()
-                        {
-                            win.page = page;
-                        }
-                    }
-                });
-                ui.separator();
-                ui.vertical(|ui| {
-                    ui.set_width(ui.available_width());
-                    if let Some(e) = c.file_error {
-                        ui.label(RichText::new(e).color(theme.danger.color()));
-                        ui.add_space(4.0);
-                    }
-                    egui::ScrollArea::vertical()
-                        .id_salt(win.page.label())
-                        .max_height(390.0)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            if let Some(request) = page(ui, win, s, c, theme) {
-                                outcome = Outcome::Vault(request);
+    let mut clicked = dialog::Actions::default();
+    let shown = Dialog::new("settings", "Settings", theme)
+        .width(680.0)
+        .subtitle("Changes apply at once and are saved to settings.toml.")
+        .icon(dialog::glyph(
+            egui_phosphor::regular::GEAR_SIX,
+            theme.accent.color(),
+            theme,
+        ))
+        // Several pages have multi-line boxes; the settings apply as they are typed anyway.
+        .enter_submits(false)
+        .show(ctx, |ui, part| match part {
+            Part::Body => {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(140.0);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        for page in Page::ALL {
+                            if nav_item(ui, page, win.page == page, theme).clicked() {
+                                win.page = page;
                             }
-                        });
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width());
+                        if let Some(e) = c.file_error {
+                            dialog::error(ui, e, theme);
+                        }
+                        egui::ScrollArea::vertical()
+                            .id_salt(win.page.label())
+                            .max_height(400.0)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                if let Some(request) = page(ui, win, s, c, theme) {
+                                    outcome = Outcome::Vault(request);
+                                }
+                            });
+                    });
                 });
-            });
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("Changes apply at once and are saved to settings.toml.")
-                        .color(theme.text_dim.color())
-                        .small(),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Close").clicked() {
-                        outcome = Outcome::Close;
-                    }
-                    if c.have_file && ui.button("Open settings.toml").clicked() {
-                        outcome = Outcome::OpenFile;
-                    }
-                });
-            });
+            }
+            Part::Footer => {
+                if c.have_file
+                    && dialog::button(
+                        ui,
+                        Some(egui_phosphor::regular::FILE_TEXT),
+                        "Open settings.toml",
+                        Kind::Normal,
+                        true,
+                        theme,
+                    )
+                    .clicked()
+                {
+                    outcome = Outcome::OpenFile;
+                }
+                clicked = dialog::actions(ui, None, "Close", Kind::Primary, true, theme);
+            }
         });
-    if !open {
+    if clicked.primary || shown.close {
         outcome = Outcome::Close;
     }
     outcome
 }
+
+/// A page in the list on the left: icon and name, raised when it is the one shown.
+fn nav_item(ui: &mut egui::Ui, page: Page, on: bool, theme: &Theme) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::Vec2::new(ui.available_width(), 32.0),
+        egui::Sense::click(),
+    );
+    let p = ui.painter();
+    if on {
+        p.rect_filled(rect, theme.widget_radius(), theme.raised_fill.color());
+    } else if resp.hovered() {
+        p.rect_filled(rect, theme.widget_radius(), theme.widget_fill.color());
+    }
+    let color = if on {
+        theme.text
+    } else {
+        theme.dialog_text_dim
+    };
+    p.text(
+        rect.left_center() + egui::vec2(10.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        format!("{}   {}", page.icon(), page.label()),
+        theme.body_font(),
+        color.color(),
+    );
+    if resp.has_focus() {
+        p.rect_stroke(
+            rect,
+            theme.widget_radius(),
+            egui::Stroke::new(2.0, theme.accent.color()),
+            egui::StrokeKind::Inside,
+        );
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, page.label()));
+    resp
+}
+/// How wide a single-line field or a drop-down is on a page.
+const FIELD: f32 = 320.0;
 
 fn page(
     ui: &mut egui::Ui,
@@ -243,44 +279,47 @@ fn page(
     c: &Context,
     theme: &Theme,
 ) -> Option<VaultRequest> {
-    let grid = |ui: &mut egui::Ui, name: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
-        egui::Grid::new(("settings-grid", name))
-            .num_columns(2)
-            .spacing([14.0, 10.0])
-            .min_col_width(130.0)
-            .show(ui, |ui| add(ui));
-    };
-    let dim = theme.text_dim.color();
-    let hint = |ui: &mut egui::Ui, text: &str| {
-        ui.label(RichText::new(text).color(dim).small());
+    ui.spacing_mut().item_spacing.y = 14.0;
+    ui.spacing_mut().slider_width = FIELD - 90.0;
+    // The rail alone is faint on a light card; the filled part shows the value.
+    ui.visuals_mut().slider_trailing_fill = true;
+    let note = |ui: &mut egui::Ui, text: &str| {
+        dialog::note(ui, text, theme);
     };
     let mut request = None;
     match win.page {
-        Page::Appearance => grid(ui, "appearance", &mut |ui| {
-            ui.label("Theme");
-            combo(ui, "theme", &mut s.theme, c.themes);
-            ui.end_row();
+        Page::Appearance => {
+            dialog::labeled(ui, "Theme", theme, |ui| {
+                combo(ui, "theme", &mut s.theme, c.themes, theme);
+            });
 
-            ui.label("Window glass");
-            ui.vertical(|ui| {
+            dialog::labeled(ui, "Window glass", theme, |ui| {
                 ui.add_enabled_ui(c.no_glass.is_none(), |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for (value, label) in BACKDROPS {
-                            let on = s.backdrop.eq_ignore_ascii_case(value);
-                            if ui.radio(on, label).clicked() {
-                                s.backdrop = value.to_owned();
-                            }
-                        }
-                    });
+                    let mut current = BACKDROPS
+                        .iter()
+                        .find(|(v, _)| s.backdrop.eq_ignore_ascii_case(v))
+                        .map_or("", |(v, _)| *v);
+                    if dialog::segmented(
+                        ui,
+                        "backdrop",
+                        &mut current,
+                        &BACKDROPS,
+                        FIELD + 80.0,
+                        theme,
+                    ) {
+                        s.backdrop = current.to_owned();
+                    }
                 });
-                if let Some(why) = c.no_glass {
-                    hint(ui, &format!("Not available: {why}."));
+                match c.no_glass {
+                    Some(why) => note(ui, &format!("Not available: {why}.")),
+                    None => note(
+                        ui,
+                        "Acrylic blurs what is behind the window; Mica tints it.",
+                    ),
                 }
             });
-            ui.end_row();
 
-            ui.label("Glass tint");
-            ui.vertical(|ui| {
+            dialog::labeled(ui, "Glass tint", theme, |ui| {
                 ui.add(
                     egui::Slider::new(&mut s.glass_intensity, 0.0..=2.0)
                         .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
@@ -291,17 +330,22 @@ fn page(
                                 .map(|v| v / 100.0)
                         }),
                 );
-                hint(
+                note(
                     ui,
                     "100 % is the theme's own; less is clearer, more is denser.",
                 );
             });
-            ui.end_row();
 
-            ui.label("Terminal opacity");
-            ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
                 let mut own = s.terminal_opacity.is_none();
-                if ui.checkbox(&mut own, "The theme's").changed() {
+                if dialog::toggle_row(
+                    ui,
+                    &mut own,
+                    "The theme's terminal opacity",
+                    "Off: choose how much of the glass shows through the terminal.",
+                    theme,
+                ) {
                     s.terminal_opacity = if own { None } else { Some(0.8) };
                 }
                 if let Some(o) = s.terminal_opacity.as_mut() {
@@ -311,102 +355,105 @@ fn page(
                     );
                 }
             });
-            ui.end_row();
 
-            ui.label("Font");
-            ui.vertical(|ui| {
-                font_combo(ui, &mut s.font_family, c.fonts);
-                if let Some(e) = c.font_error {
-                    ui.label(RichText::new(e).color(theme.danger.color()).small());
-                }
-            });
-            ui.end_row();
-
-            ui.label("Font size");
-            ui.add(
-                egui::DragValue::new(&mut s.font_size)
-                    .range(6.0..=48.0)
-                    .speed(0.25)
-                    .max_decimals(1)
-                    .suffix(" pt"),
-            );
-            ui.end_row();
-
-            ui.label("Colour scheme");
-            ui.vertical(|ui| {
-                combo(ui, "scheme", &mut s.color_scheme, c.schemes);
-                swatches(ui, c.scheme);
-                for p in c.scheme_problems {
-                    ui.label(RichText::new(p).color(theme.danger.color()).small());
-                }
-                hint(ui, r"Your own: schemes\*.toml in the settings folder, read when this window opens.");
-            });
-            ui.end_row();
-        }),
-        Page::Terminal => grid(ui, "terminal", &mut |ui| {
-            ui.label("Scrollback");
-            ui.add(
-                egui::DragValue::new(&mut s.scrollback_lines)
-                    .range(0..=MAX_SCROLLBACK)
-                    .speed(100.0)
-                    .suffix(" lines"),
-            );
-            ui.end_row();
-
-            ui.label("Cursor");
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    for (value, label) in CURSORS {
-                        let on = s.cursor_style.eq_ignore_ascii_case(value);
-                        if ui.radio(on, label).clicked() {
-                            s.cursor_style = value.to_owned();
-                        }
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                dialog::labeled(ui, "Font", theme, |ui| {
+                    font_combo(ui, &mut s.font_family, c.fonts, theme);
+                    if let Some(e) = c.font_error {
+                        dialog::error(ui, e, theme);
                     }
                 });
-                ui.checkbox(&mut s.cursor_blink, "Blink");
-                hint(ui, "Programs can ask for another cursor (vim does).");
+                dialog::labeled(ui, "Size", theme, |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut s.font_size)
+                            .range(6.0..=48.0)
+                            .speed(0.25)
+                            .max_decimals(1)
+                            .suffix(" pt"),
+                    );
+                });
             });
-            ui.end_row();
 
-            ui.label("Selection");
-            ui.checkbox(&mut s.copy_on_select, "Copy as soon as text is selected");
-            ui.end_row();
-
-            ui.label("Right click");
-            ui.vertical(|ui| {
-                ui.checkbox(&mut s.right_click_paste, "Pastes");
-                hint(ui, "Shift+right-click opens the menu then.");
-            });
-            ui.end_row();
-
-            ui.label("Pasting");
-            ui.checkbox(
-                &mut s.confirm_multiline_paste,
-                "Ask before pasting several lines into a program",
-            );
-            ui.end_row();
-
-            ui.label("Clipboard");
-            ui.vertical(|ui| {
-                ui.checkbox(&mut s.osc52_clipboard, "Programs may copy to the clipboard");
-                hint(
+            dialog::labeled(ui, "Colour scheme", theme, |ui| {
+                combo(ui, "scheme", &mut s.color_scheme, c.schemes, theme);
+                swatches(ui, c.scheme);
+                for p in c.scheme_problems {
+                    dialog::error(ui, p.as_str(), theme);
+                }
+                note(
                     ui,
-                    "OSC 52, e.g. tmux or vim over SSH. They can never read it.",
+                    r"Your own: schemes\*.toml in the settings folder, read when this window opens.",
                 );
             });
-            ui.end_row();
-        }),
-        Page::Shells => grid(ui, "shells", &mut |ui| {
-            ui.label("Default shell");
-            ui.vertical(|ui| {
+        }
+        Page::Terminal => {
+            dialog::labeled(ui, "Scrollback", theme, |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut s.scrollback_lines)
+                        .range(0..=MAX_SCROLLBACK)
+                        .speed(100.0)
+                        .suffix(" lines"),
+                );
+            });
+
+            dialog::labeled(ui, "Cursor", theme, |ui| {
+                let mut current = CURSORS
+                    .iter()
+                    .find(|(v, _)| s.cursor_style.eq_ignore_ascii_case(v))
+                    .map_or("", |(v, _)| *v);
+                if dialog::segmented(ui, "cursor", &mut current, &CURSORS, FIELD, theme) {
+                    s.cursor_style = current.to_owned();
+                }
+            });
+            dialog::toggle_row(
+                ui,
+                &mut s.cursor_blink,
+                "Blinking cursor",
+                "Programs can ask for another cursor (vim does).",
+                theme,
+            );
+
+            dialog::section(ui, "Mouse and clipboard", theme);
+            dialog::toggle_row(
+                ui,
+                &mut s.copy_on_select,
+                "Copy as soon as text is selected",
+                "",
+                theme,
+            );
+            dialog::toggle_row(
+                ui,
+                &mut s.right_click_paste,
+                "Right click pastes",
+                "Shift+right-click opens the menu then.",
+                theme,
+            );
+            dialog::toggle_row(
+                ui,
+                &mut s.confirm_multiline_paste,
+                "Ask before pasting several lines into a program",
+                "",
+                theme,
+            );
+            dialog::toggle_row(
+                ui,
+                &mut s.osc52_clipboard,
+                "Programs may copy to the clipboard",
+                "OSC 52, e.g. tmux or vim over SSH. They can never read it.",
+                theme,
+            );
+        }
+        Page::Shells => {
+            dialog::labeled(ui, "Default shell", theme, |ui| {
                 let current = c
                     .shells
                     .iter()
                     .find(|(_, v)| v.eq_ignore_ascii_case(&s.default_shell))
                     .map_or(s.default_shell.as_str(), |(l, _)| l.as_str())
                     .to_owned();
-                egui::ComboBox::from_id_salt("settings-shell")
-                    .width(260.0)
+                dialog::dropdown("settings-shell", theme)
+                    .width(FIELD)
                     .selected_text(current)
                     .show_ui(ui, |ui| {
                         for (label, value) in c.shells {
@@ -418,203 +465,196 @@ fn page(
                     });
                 ui.add(
                     egui::TextEdit::singleline(&mut s.default_shell)
-                        .desired_width(260.0)
-                        .hint_text("pwsh, cmd, busybox, wsl:Ubuntu or a path"),
+                        .desired_width(FIELD)
+                        .hint_text("Or pwsh, cmd, busybox, wsl:Ubuntu or a path"),
                 );
             });
-            ui.end_row();
 
-            ui.label("Start in");
-            ui.add(
-                egui::TextEdit::singleline(&mut s.start_directory)
-                    .desired_width(260.0)
-                    .hint_text("Your home folder"),
+            dialog::labeled(ui, "Start in", theme, |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut s.start_directory)
+                        .desired_width(FIELD)
+                        .hint_text("Your home folder"),
+                );
+            });
+
+            dialog::toggle_row(
+                ui,
+                &mut s.busybox_in_path,
+                "Linux commands in PowerShell and Command Prompt too",
+                "ls, grep, … come first on PATH, ahead of Windows' own find and sort.",
+                theme,
             );
-            ui.end_row();
-
-            ui.label("Linux commands");
-            ui.vertical(|ui| {
-                ui.checkbox(
-                    &mut s.busybox_in_path,
-                    "ls, grep, … in PowerShell and Command Prompt too",
-                );
-                hint(
-                    ui,
-                    "They come first on PATH, ahead of Windows' own find and sort.",
-                );
-            });
-            ui.end_row();
-
-            ui.label("");
-            hint(ui, "Shell settings apply to shells opened from now on.");
-            ui.end_row();
-        }),
-        Page::Ssh => grid(ui, "ssh", &mut |ui| {
-            ui.label("Log in with");
-            let current = LOGIN_ORDERS
-                .iter()
-                .find(|(_, v)| *v == s.ssh_auth_order.trim())
-                .map_or(s.ssh_auth_order.as_str(), |(l, _)| l)
-                .to_owned();
-            egui::ComboBox::from_id_salt("settings-auth")
-                .width(260.0)
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    for (label, value) in LOGIN_ORDERS {
-                        if ui
-                            .selectable_label(s.ssh_auth_order.trim() == value, label)
-                            .clicked()
-                        {
-                            s.ssh_auth_order = value.to_owned();
+            note(ui, "Shell settings apply to shells opened from now on.");
+        }
+        Page::Ssh => {
+            dialog::labeled(ui, "Log in with", theme, |ui| {
+                let current = LOGIN_ORDERS
+                    .iter()
+                    .find(|(_, v)| *v == s.ssh_auth_order.trim())
+                    .map_or(s.ssh_auth_order.as_str(), |(l, _)| l)
+                    .to_owned();
+                dialog::dropdown("settings-auth", theme)
+                    .width(FIELD)
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        for (label, value) in LOGIN_ORDERS {
+                            if ui
+                                .selectable_label(s.ssh_auth_order.trim() == value, label)
+                                .clicked()
+                            {
+                                s.ssh_auth_order = value.to_owned();
+                            }
                         }
-                    }
-                });
-            ui.end_row();
+                    });
+            });
 
-            ui.label("Keys to try");
-            ui.vertical(|ui| {
+            dialog::labeled(ui, "Keys to try", theme, |ui| {
                 if parse_lines(&win.keys_text) != s.ssh_keys {
                     win.keys_text = s.ssh_keys.join("\n");
                 }
                 let edit = ui.add(
                     egui::TextEdit::multiline(&mut win.keys_text)
-                        .desired_width(300.0)
+                        .desired_width(ui.available_width())
                         .desired_rows(3)
                         .hint_text("OpenSSH's in ~/.ssh (id_ed25519, id_ecdsa, id_rsa)"),
                 );
                 if edit.changed() {
                     s.ssh_keys = parse_lines(&win.keys_text);
                 }
-                hint(ui, "Private key files, one per line.");
+                note(ui, "Private key files, one per line.");
             });
-            ui.end_row();
 
-            ui.label("Keepalive");
-            ui.vertical(|ui| {
+            dialog::labeled(ui, "Keepalive", theme, |ui| {
                 ui.add(
                     egui::DragValue::new(&mut s.ssh_keepalive_secs)
                         .range(0..=600)
                         .suffix(" s"),
                 );
-                hint(ui, "Probe a quiet server this often; 0 = never.");
+                note(ui, "Probe a quiet server this often; 0 = never.");
             });
-            ui.end_row();
 
-            ui.label("Host keys");
-            ui.vertical(|ui| {
+            dialog::labeled(ui, "Host keys", theme, |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut s.known_hosts_file)
-                        .desired_width(300.0)
+                        .desired_width(ui.available_width())
                         .hint_text("climinal's own known_hosts"),
                 );
-                hint(ui, r"Or OpenSSH's, e.g. C:\Users\you\.ssh\known_hosts.");
+                note(ui, r"Or OpenSSH's, e.g. C:\Users\you\.ssh\known_hosts.");
             });
-            ui.end_row();
 
-            ui.label("Dropped connections");
-            ui.checkbox(&mut s.ssh_auto_reconnect, "Reconnect by themselves");
-            ui.end_row();
-
-            ui.label("");
-            hint(ui, "SSH settings apply to connections made from now on.");
-            ui.end_row();
-        }),
-        Page::Sessions => grid(ui, "sessions", &mut |ui| {
-            ui.label("At start");
-            ui.vertical(|ui| {
-                ui.checkbox(&mut s.restore_workspace, "Reopen the last tabs and panes");
-                ui.add_enabled_ui(s.restore_workspace, |ui| {
-                    ui.checkbox(
-                        &mut s.restore_connect_remote,
-                        "Reconnect SSH and Telnet by themselves",
-                    );
-                });
-            });
-            ui.end_row();
-
-            ui.label("When a remote ends");
-            ui.checkbox(
-                &mut s.remote_exit_to_shell,
-                "Carry on in the default shell in the same tab",
+            dialog::toggle_row(
+                ui,
+                &mut s.ssh_auto_reconnect,
+                "Reconnect dropped connections by themselves",
+                "",
+                theme,
             );
-            ui.end_row();
+            note(ui, "SSH settings apply to connections made from now on.");
+        }
+        Page::Sessions => {
+            dialog::section(ui, "At start", theme);
+            dialog::toggle_row(
+                ui,
+                &mut s.restore_workspace,
+                "Reopen the last tabs and panes",
+                "",
+                theme,
+            );
+            ui.add_enabled_ui(s.restore_workspace, |ui| {
+                dialog::toggle_row(
+                    ui,
+                    &mut s.restore_connect_remote,
+                    "Reconnect SSH and Telnet by themselves",
+                    "Off: they reopen as a button to connect.",
+                    theme,
+                );
+            });
 
-            ui.label("Closing");
-            ui.checkbox(
+            dialog::section(ui, "Tabs", theme);
+            dialog::toggle_row(
+                ui,
+                &mut s.remote_exit_to_shell,
+                "When a remote ends, carry on in the default shell in the same tab",
+                "",
+                theme,
+            );
+            dialog::toggle_row(
+                ui,
                 &mut s.confirm_close_running,
                 "Ask before closing tabs with programs running",
+                "",
+                theme,
             );
-            ui.end_row();
-
-            ui.label("Split tabs");
-            ui.checkbox(&mut s.pane_headers, "A header on each pane");
-            ui.end_row();
-        }),
-        Page::Files => grid(ui, "files", &mut |ui| {
-            ui.label("Transfer with");
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    for (t, label) in [
+            dialog::toggle_row(
+                ui,
+                &mut s.pane_headers,
+                "A header on each pane of a split tab",
+                "",
+                theme,
+            );
+        }
+        Page::Files => {
+            dialog::labeled(ui, "Transfer with", theme, |ui| {
+                dialog::segmented(
+                    ui,
+                    "transfer",
+                    &mut s.file_transfer,
+                    &[
                         (Transfer::Auto, "Automatic"),
                         (Transfer::Sftp, "SFTP"),
                         (Transfer::Scp, "SCP"),
-                    ] {
-                        ui.radio_value(&mut s.file_transfer, t, label);
-                    }
-                });
-                hint(ui, "Automatic: SFTP, or SCP when the server has no SFTP.");
-                hint(ui, "A bookmark can choose its own.");
+                    ],
+                    FIELD,
+                    theme,
+                );
+                note(
+                    ui,
+                    "Automatic: SFTP, or SCP when the server has no SFTP. A bookmark can choose its own.",
+                );
             });
-            ui.end_row();
 
-            ui.label("At the same time");
-            ui.add(
-                egui::DragValue::new(&mut s.parallel_transfers)
-                    .range(1..=MAX_PARALLEL)
-                    .suffix(" transfers"),
-            );
-            ui.end_row();
+            dialog::labeled(ui, "At the same time", theme, |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut s.parallel_transfers)
+                        .range(1..=MAX_PARALLEL)
+                        .suffix(" transfers"),
+                );
+            });
 
-            ui.label("Edit files in");
-            ui.vertical(|ui| {
+            dialog::labeled(ui, "Edit files in", theme, |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut s.editor)
-                        .desired_width(300.0)
+                        .desired_width(ui.available_width())
                         .hint_text("Windows' app for the file type"),
                 );
-                hint(
+                note(
                     ui,
                     "A command line; {file} stands for the file (else it goes last).",
                 );
             });
-            ui.end_row();
-        }),
-        Page::Security => grid(ui, "security", &mut |ui| {
-            ui.label("Saved passwords");
-            ui.vertical(|ui| {
-                request = vault_buttons(ui, c.vault, theme);
-            });
-            ui.end_row();
+        }
+        Page::Security => {
+            dialog::section(ui, "Saved passwords", theme);
+            request = vault_buttons(ui, c.vault, theme);
 
-            ui.label("Lock the vault");
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    ui.label("after");
-                    ui.add(
-                        egui::DragValue::new(&mut s.vault_auto_lock_minutes)
-                            .range(0..=1440)
-                            .suffix(" min"),
-                    );
-                    ui.label("without input");
-                });
-                hint(ui, "0 = never.");
-                ui.checkbox(
-                    &mut s.vault_lock_on_windows_lock,
-                    "when Windows locks or goes to sleep",
+            dialog::section(ui, "Lock the vault", theme);
+            dialog::labeled(ui, "After this long without input", theme, |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut s.vault_auto_lock_minutes)
+                        .range(0..=1440)
+                        .suffix(" min"),
                 );
+                note(ui, "0 = never.");
             });
-            ui.end_row();
-        }),
+            dialog::toggle_row(
+                ui,
+                &mut s.vault_lock_on_windows_lock,
+                "When Windows locks or goes to sleep",
+                "",
+                theme,
+            );
+        }
         Page::Keys => keys_page(ui, s, c, theme),
     }
     request
@@ -643,10 +683,10 @@ fn parse_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// A combo box over `options`; a value that isn't one of them (hand-edited) still shows.
-fn combo(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[String]) {
-    egui::ComboBox::from_id_salt(("settings", id))
-        .width(220.0)
+/// A drop-down over `options`; a value that isn't one of them (hand-edited) still shows.
+fn combo(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[String], theme: &Theme) {
+    dialog::dropdown(("settings", id), theme)
+        .width(FIELD)
         .selected_text(value.as_str())
         .show_ui(ui, |ui| {
             for o in options {
@@ -657,14 +697,14 @@ fn combo(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[String]) {
         });
 }
 
-fn font_combo(ui: &mut egui::Ui, value: &mut String, fonts: Option<&[String]>) {
+fn font_combo(ui: &mut egui::Ui, value: &mut String, fonts: Option<&[String]>, theme: &Theme) {
     let shown = if fonts::is_bundled(value) {
         format!("{} (built in)", fonts::BUNDLED)
     } else {
         value.clone()
     };
-    egui::ComboBox::from_id_salt("settings-font")
-        .width(220.0)
+    dialog::dropdown("settings-font", theme)
+        .width(FIELD - 120.0)
         .height(300.0)
         .selected_text(shown)
         .show_ui(ui, |ui| {
@@ -699,44 +739,57 @@ fn vault_buttons(
     theme: &Theme,
 ) -> Option<VaultRequest> {
     let Some(status) = status else {
-        ui.label("Not available (no settings folder).");
+        dialog::note(ui, "Not available (no settings folder).", theme);
         return None;
     };
     let mut picked = None;
     let (text, color) = match status {
-        VaultStatus::Absent => ("No master password set up yet.", theme.text_dim),
+        VaultStatus::Absent => ("No master password set up yet.", theme.dialog_text_dim),
         VaultStatus::Locked => ("Locked.", theme.warning),
         VaultStatus::Unlocked => ("Unlocked.", theme.success),
     };
     ui.label(RichText::new(text).color(color.color()));
-    let mut button = |ui: &mut egui::Ui, label: &str, request: VaultRequest| {
-        if ui.button(label).clicked() {
+    let mut button = |ui: &mut egui::Ui, label: &str, kind: Kind, request: VaultRequest| {
+        if dialog::button(ui, None, label, kind, true, theme).clicked() {
             picked = Some(request);
         }
     };
-    ui.horizontal_wrapped(|ui| match status {
-        VaultStatus::Absent => {
-            button(ui, "Set up a master password…", VaultRequest::Setup);
-            button(ui, "Import a backup…", VaultRequest::Import);
+    ui.horizontal_wrapped(|ui| {
+        match status {
+            VaultStatus::Absent => {
+                button(
+                    ui,
+                    "Set up a master password…",
+                    Kind::Normal,
+                    VaultRequest::Setup,
+                );
+                button(ui, "Import a backup…", Kind::Normal, VaultRequest::Import);
+            }
+            VaultStatus::Locked => {
+                button(ui, "Unlock…", Kind::Normal, VaultRequest::Unlock);
+                button(ui, "Import a backup…", Kind::Normal, VaultRequest::Import);
+            }
+            VaultStatus::Unlocked => {
+                button(ui, "Lock now", Kind::Normal, VaultRequest::Lock);
+                button(
+                    ui,
+                    "Change master password…",
+                    Kind::Normal,
+                    VaultRequest::ChangePassword,
+                );
+                button(ui, "Export a backup…", Kind::Normal, VaultRequest::Export);
+                button(ui, "Import a backup…", Kind::Normal, VaultRequest::Import);
+            }
         }
-        VaultStatus::Locked => {
-            button(ui, "Unlock…", VaultRequest::Unlock);
-            button(ui, "Import a backup…", VaultRequest::Import);
-        }
-        VaultStatus::Unlocked => {
-            button(ui, "Lock now", VaultRequest::Lock);
-            button(ui, "Change master password…", VaultRequest::ChangePassword);
-            button(ui, "Export a backup…", VaultRequest::Export);
-            button(ui, "Import a backup…", VaultRequest::Import);
+        if status != VaultStatus::Absent {
+            button(
+                ui,
+                "Delete saved passwords…",
+                Kind::Danger,
+                VaultRequest::Reset,
+            );
         }
     });
-    if status != VaultStatus::Absent
-        && ui
-            .button(RichText::new("Delete saved passwords…").color(theme.danger.color()))
-            .clicked()
-    {
-        picked = Some(VaultRequest::Reset);
-    }
     picked
 }
 
@@ -754,18 +807,16 @@ pub fn action_label(name: &str) -> String {
 }
 
 fn keys_page(ui: &mut egui::Ui, s: &mut Settings, c: &Context, theme: &Theme) {
-    ui.label(
-        RichText::new(
-            "One or more shortcuts, separated by spaces, like Ctrl+Shift+T. \
-             Empty or “none” turns one off.",
-        )
-        .color(theme.text_dim.color())
-        .small(),
+    ui.spacing_mut().item_spacing.y = 8.0;
+    dialog::note(
+        ui,
+        "One or more shortcuts, separated by spaces, like Ctrl+Shift+T. \
+         Empty or “none” turns one off.",
+        theme,
     );
     for p in c.keymap_problems {
-        ui.label(RichText::new(p).color(theme.danger.color()).small());
+        dialog::error(ui, p.as_str(), theme);
     }
-    ui.add_space(4.0);
     egui::Grid::new("settings-keys")
         .num_columns(3)
         .spacing([10.0, 6.0])
@@ -779,7 +830,7 @@ fn keys_page(ui: &mut egui::Ui, s: &mut Settings, c: &Context, theme: &Theme) {
                     .cloned()
                     .unwrap_or_else(|| (*default).to_owned());
                 if ui
-                    .add_sized([190.0, 20.0], egui::TextEdit::singleline(&mut value))
+                    .add(egui::TextEdit::singleline(&mut value).desired_width(190.0))
                     .changed()
                 {
                     s.keybindings.insert((*name).to_owned(), value.clone());
@@ -788,7 +839,7 @@ fn keys_page(ui: &mut egui::Ui, s: &mut Settings, c: &Context, theme: &Theme) {
                 if ui
                     .add_enabled(
                         changed,
-                        egui::Button::new(egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE).small(),
+                        egui::Button::new(egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE),
                     )
                     .on_hover_text(format!("Back to {default}"))
                     .clicked()
@@ -800,7 +851,7 @@ fn keys_page(ui: &mut egui::Ui, s: &mut Settings, c: &Context, theme: &Theme) {
             }
         });
     ui.add_space(6.0);
-    if ui.button("Reset all shortcuts").clicked() {
+    if dialog::button(ui, None, "Reset all shortcuts", Kind::Normal, true, theme).clicked() {
         s.keybindings = DEFAULT_KEYBINDINGS
             .iter()
             .map(|(a, k)| ((*a).to_owned(), (*k).to_owned()))

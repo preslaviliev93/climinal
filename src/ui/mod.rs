@@ -2,6 +2,7 @@
 
 pub mod backdrop;
 pub mod bookmark_editor;
+pub mod dialog;
 pub mod file_ops;
 pub mod file_panel;
 pub mod fonts;

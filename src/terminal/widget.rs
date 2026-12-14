@@ -360,7 +360,7 @@ impl TerminalView {
         pointer::scrollbar(ui, id, rect, session, theme);
         self.context_menu(ui, &response, session);
         if let Some(text) = pending {
-            paste_confirmation(&ctx, id, session, text);
+            paste_confirmation(&ctx, id, session, text, theme);
         }
         response
     }
@@ -620,38 +620,62 @@ fn paste_needs_confirmation(text: &str, mode: TermMode, opts: &TerminalOptions) 
 }
 
 /// Asks "Paste N lines?" for a pending multi-line paste; Enter pastes, Esc cancels.
-fn paste_confirmation(ctx: &egui::Context, id: egui::Id, session: &mut Session, text: String) {
+fn paste_confirmation(
+    ctx: &egui::Context,
+    id: egui::Id,
+    session: &mut Session,
+    text: String,
+    theme: &Theme,
+) {
+    use crate::ui::dialog::{self, Dialog, Kind, Part};
     let pending_id = id.with("pending-paste");
     let lines = text.lines().count();
     let preview: String = text.lines().take(12).collect::<Vec<_>>().join("\n");
-    let mut decision = None;
-    let modal = egui::Modal::new(id.with("paste-confirm")).show(ctx, |ui| {
-        ui.set_max_width(480.0);
-        ui.heading(format!("Paste {lines} lines?"));
-        ui.label(
-            "The program in this terminal doesn't use bracketed paste, so every line break \
-             may run a command.",
-        );
-        ui.add_space(6.0);
-        egui::ScrollArea::vertical()
-            .max_height(180.0)
-            .show(ui, |ui| ui.label(RichText::new(&preview).monospace()));
-        if lines > 12 {
-            ui.weak(format!("... and {} more", lines - 12));
+    let mut clicked = dialog::Actions::default();
+    let shown = Dialog::new(
+        id.with("paste-confirm"),
+        format!("Paste {lines} lines?"),
+        theme,
+    )
+    .width(480.0)
+    .icon(dialog::glyph(
+        egui_phosphor::regular::CLIPBOARD_TEXT,
+        theme.warning.color(),
+        theme,
+    ))
+    .show(ctx, |ui, part| match part {
+        Part::Body => {
+            dialog::note(
+                ui,
+                "The program in this terminal doesn't use bracketed paste, so every line \
+                     break may run a command.",
+                theme,
+            );
+            egui::Frame::new()
+                .fill(theme.inset_fill.color())
+                .corner_radius(theme.widget_radius())
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical()
+                        .max_height(180.0)
+                        .show(ui, |ui| ui.label(RichText::new(&preview).monospace()));
+                });
+            if lines > 12 {
+                dialog::note(ui, format!("… and {} more", lines - 12), theme);
+            }
         }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui.button("Paste").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
-                decision = Some(true);
-            }
-            if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-                decision = Some(false);
-            }
-        });
+        Part::Footer => {
+            clicked = dialog::actions(ui, Some("Cancel"), "Paste", Kind::Primary, true, theme);
+        }
     });
-    if modal.should_close() {
-        decision = decision.or(Some(false));
-    }
+    let decision = if clicked.primary || shown.enter {
+        Some(true)
+    } else if clicked.cancel || shown.close {
+        Some(false)
+    } else {
+        None
+    };
     if let Some(paste) = decision {
         ctx.data_mut(|d| d.remove::<String>(pending_id));
         if paste {

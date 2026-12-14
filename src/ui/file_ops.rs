@@ -7,6 +7,7 @@ use eframe::egui;
 
 use crate::transfer::ops::{FileOp, name_problem, octal, parse_octal};
 use crate::transfer::{Entry, EntryKind, join};
+use crate::ui::dialog::{self, Dialog, Part};
 use crate::ui::file_panel::{human_size, local_time, mode_text};
 use crate::ui::theme::Theme;
 
@@ -137,184 +138,196 @@ fn bits_row(ui: &mut egui::Ui, label: &str, mode: &mut u32, shift: u32) -> bool 
 
 /// Draws the dialog; Enter confirms, Escape cancels.
 pub fn show(ctx: &egui::Context, dlg: &mut OpDialog, theme: &Theme) -> Outcome {
-    let mut outcome = Outcome::Open;
-    let (enter, esc) = ctx.input(|i| {
-        (
-            i.key_pressed(egui::Key::Enter),
-            i.key_pressed(egui::Key::Escape),
-        )
-    });
+    use egui_phosphor::regular as ph;
     let problem = dlg.op().err();
     let focus = std::mem::take(&mut dlg.focus);
-    egui::Modal::new(egui::Id::unique("climinal-file-op")).show(ctx, |ui| {
-        ui.set_width(380.0);
-        let (heading, confirm, danger) = match &dlg.kind {
-            Kind::Rename { old, .. } => (format!("Rename \u{201c}{old}\u{201d}"), "Rename", false),
-            Kind::Delete { name, is_dir, .. } => (
-                if *is_dir {
-                    format!("Delete the folder \u{201c}{name}\u{201d}?")
-                } else {
-                    format!("Delete \u{201c}{name}\u{201d}?")
-                },
-                "Delete",
-                true,
-            ),
-            Kind::NewFolder { .. } => ("New folder".to_owned(), "Create", false),
-            Kind::NewFile { .. } => ("New empty file".to_owned(), "Create", false),
-            Kind::Permissions { name, .. } => (
-                format!("Permissions of \u{201c}{name}\u{201d}"),
-                "Apply",
-                false,
-            ),
-            Kind::Properties { entry, .. } => (entry.name.clone(), "Close", false),
-        };
-        ui.heading(heading);
-        ui.add_space(4.0);
-        let busy = dlg.busy;
-        match &mut dlg.kind {
-            Kind::Rename { name, .. }
-            | Kind::NewFolder { name, .. }
-            | Kind::NewFile { name, .. } => {
-                let edit = ui.add_enabled(
-                    !busy,
-                    egui::TextEdit::singleline(name)
-                        .hint_text("Name")
-                        .desired_width(f32::INFINITY),
-                );
-                // The name field takes the keyboard on opening, and again if it lost it
-                // (Enter on an empty name).
-                if focus || !busy && ui.memory(|m| m.focused().is_none()) {
-                    edit.request_focus();
+    let (title, confirm, danger, glyph) = match &dlg.kind {
+        Kind::Rename { old, .. } => (
+            format!("Rename \u{201c}{old}\u{201d}"),
+            "Rename",
+            false,
+            ph::PENCIL_SIMPLE,
+        ),
+        Kind::Delete { name, is_dir, .. } => (
+            if *is_dir {
+                format!("Delete the folder \u{201c}{name}\u{201d}?")
+            } else {
+                format!("Delete \u{201c}{name}\u{201d}?")
+            },
+            "Delete",
+            true,
+            ph::TRASH,
+        ),
+        Kind::NewFolder { .. } => ("New folder".to_owned(), "Create", false, ph::FOLDER_PLUS),
+        Kind::NewFile { .. } => ("New empty file".to_owned(), "Create", false, ph::FILE_PLUS),
+        Kind::Permissions { name, .. } => (
+            format!("Permissions of \u{201c}{name}\u{201d}"),
+            "Apply",
+            false,
+            ph::LOCK_SIMPLE,
+        ),
+        Kind::Properties { entry, .. } => (entry.name.clone(), "Close", false, ph::INFO),
+    };
+    let subtitle = match &dlg.kind {
+        Kind::Delete { dir, name, .. } => join(dir, name),
+        Kind::Rename { dir, .. }
+        | Kind::NewFolder { dir, .. }
+        | Kind::NewFile { dir, .. }
+        | Kind::Permissions { dir, .. } => format!("in {dir}"),
+        Kind::Properties { .. } => String::new(),
+    };
+    let properties = matches!(dlg.kind, Kind::Properties { .. });
+    let busy = dlg.busy;
+    let can = problem.is_none() && !busy;
+    let icon_color = if danger { theme.danger } else { theme.accent };
+    let mut clicked = dialog::Actions::default();
+    let shown = Dialog::new("file-op", title, theme)
+        .width(380.0)
+        .subtitle(subtitle)
+        .danger(danger)
+        .icon(dialog::glyph(glyph, icon_color.color(), theme))
+        .show(ctx, |ui, part| match part {
+            Part::Body => body(ui, dlg, problem, focus, theme),
+            Part::Footer => {
+                if busy {
+                    ui.spinner();
+                    dialog::note(ui, "Working\u{2026}", theme);
                 }
+                let cancel = (!properties).then_some("Cancel");
+                let kind = if danger {
+                    dialog::Kind::Danger
+                } else {
+                    dialog::Kind::Primary
+                };
+                clicked = dialog::actions(ui, cancel, confirm, kind, can, theme);
             }
-            Kind::Delete { dir, name, is_dir } => {
-                ui.label(
-                    egui::RichText::new(join(dir, name))
-                        .monospace()
-                        .color(theme.text_dim.color()),
-                );
-                ui.label(if *is_dir {
+        });
+    if (clicked.primary || shown.enter) && can {
+        return match dlg.op() {
+            Ok(Some(op)) => Outcome::Run(op),
+            _ => Outcome::Cancel,
+        };
+    }
+    if clicked.cancel || shown.close {
+        return Outcome::Cancel;
+    }
+    Outcome::Open
+}
+
+fn body(ui: &mut egui::Ui, dlg: &mut OpDialog, problem: Option<&str>, focus: bool, theme: &Theme) {
+    let busy = dlg.busy;
+    match &mut dlg.kind {
+        Kind::Rename { name, .. } | Kind::NewFolder { name, .. } | Kind::NewFile { name, .. } => {
+            let edit = dialog::labeled(ui, "Name", theme, |ui| {
+                ui.add_enabled(
+                    !busy,
+                    egui::TextEdit::singleline(name).desired_width(f32::INFINITY),
+                )
+            });
+            // The name field takes the keyboard on opening, and again if it lost it
+            // (Enter on an empty name).
+            if focus || !busy && ui.memory(|m| m.focused().is_none()) {
+                edit.request_focus();
+            }
+        }
+        Kind::Delete { is_dir, .. } => {
+            dialog::note(
+                ui,
+                if *is_dir {
                     "Everything in it is deleted too. This can't be undone."
                 } else {
                     "This can't be undone."
-                });
-            }
-            Kind::Permissions { mode, text, .. } => {
-                egui::Grid::new("climinal-chmod")
-                    .num_columns(4)
-                    .spacing([14.0, 6.0])
-                    .show(ui, |ui| {
-                        let mut changed = false;
-                        changed |= bits_row(ui, "Owner", mode, 6);
-                        changed |= bits_row(ui, "Group", mode, 3);
-                        changed |= bits_row(ui, "Others", mode, 0);
-                        if changed {
-                            *text = octal(*mode);
-                        }
-                    });
-                ui.horizontal(|ui| {
-                    ui.label("Octal");
-                    let edit = ui.add(egui::TextEdit::singleline(text).desired_width(60.0));
-                    if edit.changed()
-                        && let Some(m) = parse_octal(text)
-                    {
-                        *mode = m;
+                },
+                theme,
+            );
+        }
+        Kind::Permissions { mode, text, .. } => {
+            egui::Grid::new("climinal-chmod")
+                .num_columns(4)
+                .spacing([14.0, 6.0])
+                .show(ui, |ui| {
+                    let mut changed = false;
+                    changed |= bits_row(ui, "Owner", mode, 6);
+                    changed |= bits_row(ui, "Group", mode, 3);
+                    changed |= bits_row(ui, "Others", mode, 0);
+                    if changed {
+                        *text = octal(*mode);
                     }
-                    ui.label(
-                        egui::RichText::new(
-                            mode_text(EntryKind::File, Some(*mode))[1..].to_owned(),
-                        )
-                        .monospace()
-                        .color(theme.text_dim.color()),
-                    );
                 });
-            }
-            Kind::Properties { dir, entry } => {
-                let kind = match entry.kind {
-                    EntryKind::Dir => "Folder",
-                    EntryKind::File => "File",
-                    EntryKind::Symlink => "Symbolic link",
-                    EntryKind::Other => "Special file",
-                };
-                let size = if entry.kind == EntryKind::Dir {
-                    "\u{2014}".to_owned()
-                } else {
-                    format!("{} ({} bytes)", human_size(entry.size), entry.size)
-                };
-                let perms = entry.mode.map_or_else(
-                    || "\u{2014}".to_owned(),
-                    |m| format!("{} ({})", &mode_text(entry.kind, Some(m))[1..], octal(m)),
+            ui.horizontal(|ui| {
+                ui.label("Octal");
+                let edit = ui.add(egui::TextEdit::singleline(text).desired_width(60.0));
+                if edit.changed()
+                    && let Some(m) = parse_octal(text)
+                {
+                    *mode = m;
+                }
+                ui.label(
+                    egui::RichText::new(mode_text(EntryKind::File, Some(*mode))[1..].to_owned())
+                        .monospace()
+                        .color(theme.dialog_text_dim.color()),
                 );
-                let rows = [
-                    ("Type", kind.to_owned()),
-                    ("Location", dir.clone()),
-                    ("Size", size),
-                    (
-                        "Modified",
-                        entry
-                            .modified
-                            .map(local_time)
-                            .unwrap_or_else(|| "\u{2014}".into()),
-                    ),
-                    ("Permissions", perms),
-                    (
-                        "Owner",
-                        entry.owner.clone().unwrap_or_else(|| "\u{2014}".into()),
-                    ),
-                    (
-                        "Group",
-                        entry.group.clone().unwrap_or_else(|| "\u{2014}".into()),
-                    ),
-                ];
-                egui::Grid::new("climinal-properties")
-                    .num_columns(2)
-                    .spacing([16.0, 4.0])
-                    .show(ui, |ui| {
-                        for (k, v) in rows {
-                            ui.label(egui::RichText::new(k).color(theme.text_dim.color()));
-                            ui.add(egui::Label::new(v).selectable(true));
-                            ui.end_row();
-                        }
-                    });
-            }
+            });
         }
-        ui.add_space(6.0);
-        if let Some(e) = &dlg.error {
-            ui.label(egui::RichText::new(e).color(theme.danger.color()));
-        } else if let Some(p) = problem
-            && !untouched(&dlg.kind)
-        {
-            ui.label(egui::RichText::new(p).color(theme.text_faint.color()));
-        }
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            if busy {
-                ui.spinner();
-                ui.label("Working\u{2026}");
-                return;
-            }
-            let mut button = egui::Button::new(confirm);
-            if danger {
-                button = button.fill(theme.danger.color().gamma_multiply(0.6));
-            }
-            let can = problem.is_none();
-            if ui.add_enabled(can, button).clicked() || (enter && can) {
-                outcome = match dlg.op() {
-                    Ok(Some(op)) => Outcome::Run(op),
-                    _ => Outcome::Cancel,
-                };
-            }
-            if !matches!(dlg.kind, Kind::Properties { .. }) && ui.button("Cancel").clicked() {
-                outcome = Outcome::Cancel;
-            }
-            if esc {
-                outcome = Outcome::Cancel;
-            }
-        });
-    });
-    outcome
+        Kind::Properties { dir, entry } => properties(ui, dir, entry, theme),
+    }
+    if let Some(e) = &dlg.error {
+        dialog::error(ui, e.as_str(), theme);
+    } else if let Some(p) = problem
+        && !untouched(&dlg.kind)
+    {
+        dialog::note(ui, p, theme);
+    }
 }
 
+fn properties(ui: &mut egui::Ui, dir: &str, entry: &Entry, theme: &Theme) {
+    let kind = match entry.kind {
+        EntryKind::Dir => "Folder",
+        EntryKind::File => "File",
+        EntryKind::Symlink => "Symbolic link",
+        EntryKind::Other => "Special file",
+    };
+    let size = if entry.kind == EntryKind::Dir {
+        "\u{2014}".to_owned()
+    } else {
+        format!("{} ({} bytes)", human_size(entry.size), entry.size)
+    };
+    let perms = entry.mode.map_or_else(
+        || "\u{2014}".to_owned(),
+        |m| format!("{} ({})", &mode_text(entry.kind, Some(m))[1..], octal(m)),
+    );
+    let rows = [
+        ("Type", kind.to_owned()),
+        ("Location", dir.to_owned()),
+        ("Size", size),
+        (
+            "Modified",
+            entry
+                .modified
+                .map(local_time)
+                .unwrap_or_else(|| "\u{2014}".into()),
+        ),
+        ("Permissions", perms),
+        (
+            "Owner",
+            entry.owner.clone().unwrap_or_else(|| "\u{2014}".into()),
+        ),
+        (
+            "Group",
+            entry.group.clone().unwrap_or_else(|| "\u{2014}".into()),
+        ),
+    ];
+    egui::Grid::new("climinal-properties")
+        .num_columns(2)
+        .spacing([16.0, 6.0])
+        .show(ui, |ui| {
+            for (k, v) in rows {
+                ui.label(egui::RichText::new(k).color(theme.dialog_text_dim.color()));
+                ui.add(egui::Label::new(v).selectable(true));
+                ui.end_row();
+            }
+        });
+}
 /// A name field nobody has typed in yet doesn't nag ("Type a name").
 fn untouched(kind: &Kind) -> bool {
     matches!(kind, Kind::NewFolder { name, .. } | Kind::NewFile { name, .. } if name.is_empty())
