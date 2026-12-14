@@ -442,9 +442,7 @@ fn columns(
         column(ui, width, 10.0, |ui| {
             left_column(ui, ed, app, problems, focus, width, theme);
         });
-        column(ui, width, 10.0, |ui| {
-            right_column(ui, ed, app, width, theme)
-        });
+        column(ui, width, 10.0, |ui| right_column(ui, ed, width, theme));
     });
 }
 
@@ -501,7 +499,7 @@ fn field_error(
     }
 }
 
-/// Connection, then (for SSH and Telnet) Session.
+/// Connection, then (for SSH and Telnet) Login with the password, as in the mockup.
 fn left_column(
     ui: &mut egui::Ui,
     ed: &mut Editor,
@@ -567,17 +565,8 @@ fn left_column(
     dialog::labeled(ui, "User", theme, |ui| {
         text(ui, &mut ed.draft.user, hint, width)
     });
-    ui.add_space(4.0);
-    session(ui, ed, width, theme);
-}
 
-/// Login and (for SSH) Files; for a local shell, Session.
-fn right_column(ui: &mut egui::Ui, ed: &mut Editor, app: &Context, width: f32, theme: &Theme) {
-    let kind = ed.draft.kind;
-    if kind == BookmarkKind::Local {
-        session(ui, ed, width, theme);
-        return;
-    }
+    ui.add_space(8.0);
     dialog::section(ui, "Login", theme);
     if kind == BookmarkKind::Ssh {
         login_order(ui, ed, width, theme);
@@ -591,8 +580,11 @@ fn right_column(ui: &mut egui::Ui, ed: &mut Editor, app: &Context, width: f32, t
         login_prompts(ui, ed, width, theme);
     }
     secrets(ui, ed, app, width, theme);
-    if kind == BookmarkKind::Ssh {
-        ui.add_space(4.0);
+}
+
+/// Files (SSH), then Session; for a local shell, Session alone.
+fn right_column(ui: &mut egui::Ui, ed: &mut Editor, width: f32, theme: &Theme) {
+    if ed.draft.kind == BookmarkKind::Ssh {
         dialog::section(ui, "Files", theme);
         dialog::labeled(ui, "File transfer", theme, |ui| {
             dialog::segmented(
@@ -615,7 +607,9 @@ fn right_column(ui: &mut egui::Ui, ed: &mut Editor, app: &Context, width: f32, t
             "The panel opens wherever you cd",
             theme,
         );
+        ui.add_space(8.0);
     }
+    session(ui, ed, width, theme);
 }
 
 /// How the session runs: tmux/screen and reconnecting, or a local shell's start folder.
@@ -660,29 +654,56 @@ fn session(ui: &mut egui::Ui, ed: &mut Editor, width: f32, theme: &Theme) {
         }
     }
 }
-/// The folder: typed (`/` for subfolders), or picked from the ones there are.
+
+/// The folder: one field, typed (`/` for subfolders) or picked from the arrow inside it.
 fn folder_field(ui: &mut egui::Ui, ed: &mut Editor, app: &Context, width: f32, theme: &Theme) {
     dialog::labeled(ui, "Folder", theme, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let menu_w = dialog::CONTROL_HEIGHT;
-            text(ui, &mut ed.draft.folder, "Top level", width - menu_w - 6.0);
-            ui.add_enabled_ui(!app.folders.is_empty(), |ui| {
-                ui.menu_button(egui_phosphor::regular::CARET_DOWN, |ui| {
-                    ui.set_min_width(200.0);
-                    if ui.button("(Top level)").clicked() {
-                        ed.draft.folder.clear();
+        let edit = ui.add(
+            egui::TextEdit::singleline(&mut ed.draft.folder)
+                .hint_text("Top level")
+                .desired_width(width)
+                .margin(egui::Margin {
+                    left: 10,
+                    right: 34,
+                    top: 7,
+                    bottom: 7,
+                }),
+        );
+        let caret = egui::Rect::from_center_size(
+            egui::pos2(edit.rect.right() - 17.0, edit.rect.center().y),
+            egui::Vec2::splat(26.0),
+        );
+        let sense = if app.folders.is_empty() {
+            egui::Sense::hover()
+        } else {
+            egui::Sense::click()
+        };
+        let pick = ui.interact(caret, ui.scope_id().with("folder-pick"), sense);
+        if pick.hovered() && !app.folders.is_empty() {
+            ui.painter()
+                .rect_filled(caret, 6.0, theme.widget_hover.color());
+        }
+        ui.painter().text(
+            caret.center(),
+            egui::Align2::CENTER_CENTER,
+            egui_phosphor::regular::CARET_DOWN,
+            theme.icon_font(theme.size.icon),
+            theme.dialog_text_dim.color(),
+        );
+        let pick = pick.on_hover_text("Pick a folder");
+        egui::Popup::menu(&pick)
+            .align(egui::RectAlign::BOTTOM_END)
+            .width(width)
+            .show(|ui| {
+                if ui.button("(Top level)").clicked() {
+                    ed.draft.folder.clear();
+                }
+                for f in app.folders {
+                    if ui.button(f).clicked() {
+                        ed.draft.folder = f.clone();
                     }
-                    for f in app.folders {
-                        if ui.button(f).clicked() {
-                            ed.draft.folder = f.clone();
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("Pick a folder");
+                }
             });
-        });
     });
 }
 
@@ -806,7 +827,8 @@ fn secrets(ui: &mut egui::Ui, ed: &mut Editor, app: &Context, width: f32, theme:
     }
 }
 
-/// A secret: a field to type one in, with Forget when one is saved (and Undo after that).
+/// A secret: its label with Forget (or Undo) at the right when one is saved, then a full-width
+/// field with a lock inside.
 #[allow(clippy::too_many_arguments)]
 fn secret_field(
     ui: &mut egui::Ui,
@@ -818,38 +840,72 @@ fn secret_field(
     width: f32,
     theme: &Theme,
 ) {
-    dialog::labeled(ui, label, theme, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let (hint, action) = if *forget {
-                (
-                    "Will be forgotten when you save",
-                    Some(("Undo", Kind::Normal)),
-                )
-            } else if saved && text.is_empty() {
-                (
-                    "Saved: type a new one to replace it",
-                    Some(("Forget", Kind::Danger)),
-                )
-            } else {
-                (hint, None)
-            };
-            let button_w = if action.is_some() { 84.0 + 6.0 } else { 0.0 };
-            let edit = ui.add(
-                egui::TextEdit::singleline(&mut **text)
-                    .password(true)
-                    .hint_text(hint)
-                    .desired_width(width - button_w),
-            );
-            if edit.changed() && !text.is_empty() {
-                *forget = false;
-            }
-            if let Some((label, kind)) = action
-                && dialog::button(ui, None, label, kind, true, theme).clicked()
-            {
-                *forget = !*forget;
-            }
-        });
+    let (hint, action) = if *forget {
+        (
+            "Will be forgotten when you save",
+            Some(("Undo", theme.accent)),
+        )
+    } else if saved && text.is_empty() {
+        (
+            "Saved: type a new one to replace it",
+            Some(("Forget", theme.danger)),
+        )
+    } else {
+        (hint, None)
+    };
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        ui.allocate_ui_with_layout(
+            egui::Vec2::new(width, 16.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_width(width);
+                ui.label(
+                    egui::RichText::new(label)
+                        .font(theme.caption_font())
+                        .color(theme.dialog_text_dim.color()),
+                );
+                if let Some((action, color)) = action {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().button_padding = egui::Vec2::ZERO;
+                        ui.spacing_mut().interact_size.y = 0.0;
+                        let link = egui::Button::new(
+                            egui::RichText::new(action)
+                                .font(theme.caption_font())
+                                .color(color.color())
+                                .strong(),
+                        )
+                        .frame(false)
+                        .min_size(egui::Vec2::ZERO);
+                        if ui.add(link).clicked() {
+                            *forget = !*forget;
+                        }
+                    });
+                }
+            },
+        );
+        let edit = ui.add(
+            egui::TextEdit::singleline(&mut **text)
+                .password(true)
+                .hint_text(hint)
+                .desired_width(width)
+                .margin(egui::Margin {
+                    left: 34,
+                    right: 10,
+                    top: 7,
+                    bottom: 7,
+                }),
+        );
+        ui.painter().text(
+            egui::pos2(edit.rect.left() + 17.0, edit.rect.center().y),
+            egui::Align2::CENTER_CENTER,
+            egui_phosphor::regular::LOCK_SIMPLE,
+            theme.icon_font(theme.size.icon),
+            theme.dialog_text_dim.color(),
+        );
+        if edit.changed() && !text.is_empty() {
+            *forget = false;
+        }
     });
 }
 

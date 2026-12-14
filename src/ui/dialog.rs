@@ -1,9 +1,9 @@
 //! One frame for every modal dialog, and the controls dialogs share (T10.2).
 //!
 //! A [`Dialog`] dims the window behind it (`scrim`), floats a card (`dialog_fill`, rim, a deep
-//! shadow and a light top edge) with a header (optional icon, title, subtitle, a close âœ•), a
+//! shadow and a light top edge) with a header (optional icon, title, subtitle, a close ✕), a
 //! padded body and a footer band (`inset_fill`) whose last button is the primary action.
-//! Esc and âœ• close it; Enter is the primary action unless a button has the keyboard.
+//! Esc and ✕ close it; Enter is the primary action unless a button has the keyboard.
 //!
 //! egui can't blur what it drew itself, so the card is opaque rather than frosted: the window's
 //! own glass shows the desktop, not the app behind a dialog.
@@ -20,6 +20,31 @@ pub const PAD: f32 = 24.0;
 /// The height of fields, drop-downs and buttons inside dialogs.
 pub const CONTROL_HEIGHT: f32 = 34.0;
 const ANIM_SECS: f32 = 0.12;
+/// Windows 11 rounds a window's corners by this much; a dialog window's card follows it.
+const WINDOW_RADIUS: f32 = 8.0;
+
+/// What a glass main window tells dialogs ([set_window_glass]): they open as windows of
+/// their own with this backdrop, so the app behind them is blurred.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowGlass {
+    pub backdrop: super::backdrop::Backdrop,
+    pub dark: bool,
+}
+
+fn window_glass_id() -> Id {
+    Id::unique("climinal-dialog-window-glass")
+}
+
+/// Called by the app each frame: Some while the main window is glass (dialogs become glass
+/// windows), None for a solid window (dialogs are cards inside it).
+pub fn set_window_glass(ctx: &egui::Context, glass: Option<WindowGlass>) {
+    ctx.data_mut(|d| match glass {
+        Some(g) => {
+            d.insert_temp(window_glass_id(), g);
+        }
+        None => d.remove::<WindowGlass>(window_glass_id()),
+    });
+}
 
 /// Which part of the dialog the content closure is asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +58,7 @@ pub enum Part {
 /// What the user did to the frame itself this frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Shown {
-    /// âœ•, or Esc while this is the top dialog and no drop-down is open.
+    /// ✕, or Esc while this is the top dialog and no drop-down is open.
     pub close: bool,
     /// Enter, while this is the top dialog, no drop-down is open, and the keyboard is in a text
     /// field, a switch or segment, or nowhere: the primary action. (A focused button takes
@@ -120,7 +145,18 @@ impl<'a> Dialog<'a> {
     }
 
     /// Draws the dialog. `content` is called for the body, then for the footer.
-    pub fn show(self, ctx: &egui::Context, mut content: impl FnMut(&mut Ui, Part)) -> Shown {
+    ///
+    /// Over a glass window it is a window of its own, so Windows blurs the app behind it
+    /// ([`set_window_glass`]); otherwise (solid themes, tests) a card inside the window.
+    pub fn show(self, ctx: &egui::Context, content: impl FnMut(&mut Ui, Part)) -> Shown {
+        let glass = ctx.data(|d| d.get_temp::<WindowGlass>(window_glass_id()));
+        match glass {
+            Some(glass) if !ctx.embed_viewports() => self.show_window(ctx, glass, content),
+            _ => self.show_modal(ctx, content),
+        }
+    }
+
+    fn show_modal(self, ctx: &egui::Context, mut content: impl FnMut(&mut Ui, Part)) -> Shown {
         let theme = self.theme;
         let mut shown = Shown::default();
         // Opaque: egui can't blur what is behind, and a dialog often sits on another one.
@@ -129,9 +165,6 @@ impl<'a> Dialog<'a> {
             .stroke(Stroke::new(1.0, theme.panel_rim.color()))
             .corner_radius(theme.dialog_radius())
             .shadow(theme.dialog_shadow());
-        // The body never shrinks while the dialog is open, so the footer doesn't jump when a
-        // choice hides fields.
-        let tallest = self.id.with("tallest-body");
         // A dialog that opens this frame isn't egui's top modal until the next one; it is if
         // no other was open.
         let alone = ctx.memory(|m| m.top_modal_layer()).is_none();
@@ -140,74 +173,122 @@ impl<'a> Dialog<'a> {
             // dialog can still ask for it below.
             ctx.memory_mut(|m| m.stop_text_input());
         }
+        let max_body = (ctx.content_rect().height() - 180.0).max(160.0);
+        let radius = f32::from(theme.radius_dialog);
         let modal = egui::Modal::new(self.id)
             .backdrop_color(theme.scrim.color())
             .frame(card)
             .show(ctx, |ui| {
-                ui.set_width(self.width + 2.0 * PAD);
-                controls_style(ui);
-                ui.spacing_mut().item_spacing.y = 0.0;
-                // Placeholders in the dialog's own dim colour.
-                ui.visuals_mut().weak_text_color = Some(theme.dialog_text_dim.color());
-                let top = ui.max_rect().top();
-                self.header(ui, &mut shown);
-                let min_body = ui.data(|d| d.get_temp::<f32>(tallest)).unwrap_or(0.0);
-                let max_body = (ui.ctx().content_rect().height() - 180.0).max(160.0);
-                let body = egui::Frame::new()
-                    .inner_margin(Margin {
-                        left: PAD as i8,
-                        right: PAD as i8,
-                        top: 2,
-                        bottom: 16,
-                    })
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt(self.id.with("body"))
-                            .max_height(max_body)
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                ui.set_min_height(min_body.min(max_body));
-                                ui.spacing_mut().item_spacing.y = 8.0;
-                                content(ui, Part::Body);
-                            });
-                    });
-                let height = body.response.rect.height() - 18.0;
-                if height > min_body {
-                    ui.data_mut(|d| d.insert_temp(tallest, height));
-                }
-                let r = f32::from(theme.radius_dialog) - 1.0;
-                let footer = egui::Frame::new()
-                    .fill(theme.inset_fill.color())
-                    .corner_radius(CornerRadius {
-                        nw: 0,
-                        ne: 0,
-                        sw: r as u8,
-                        se: r as u8,
-                    })
-                    .inner_margin(Margin::symmetric(PAD as i8, 14))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 10.0;
-                            content(ui, Part::Footer);
-                        });
-                    });
-                let line = footer.response.rect.top();
-                ui.painter().hline(
-                    footer.response.rect.x_range(),
-                    line,
-                    Stroke::new(1.0, theme.panel_rim.color()),
-                );
-                // The light catching the card's top edge.
-                let card_rect = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=line);
-                let radius = f32::from(theme.radius_dialog);
-                ui.painter().hline(
-                    (card_rect.left() + radius)..=(card_rect.right() - radius),
-                    top - 0.5,
-                    Stroke::new(1.0, theme.panel_highlight.color()),
-                );
+                self.card(ui, &mut shown, &mut content, max_body, radius);
             });
         let top = (modal.is_top_modal || alone) && !modal.any_popup_open && !self.covered;
+        self.keys(ctx, top, &mut shown);
+        shown
+    }
+
+    /// The dialog as a borderless window owned by the main one, with the window's glass.
+    fn show_window(
+        self,
+        ctx: &egui::Context,
+        glass: WindowGlass,
+        mut content: impl FnMut(&mut Ui, Part),
+    ) -> Shown {
+        let theme = self.theme;
+        let mut shown = Shown::default();
+        let pass = ctx.cumulative_pass_nr();
+        let seen = self.id.with("window-pass");
+        let size_key = self.id.with("window-size");
+        let adopted_key = self.id.with("window-adopted");
+        // Not drawn last pass: it opens now, so forget the last time's size and window.
+        let fresh = ctx
+            .data(|d| d.get_temp::<u64>(seen))
+            .is_none_or(|p| p + 1 < pass);
+        ctx.data_mut(|d| {
+            d.insert_temp(seen, pass);
+            if fresh {
+                d.remove_temp::<Vec2>(size_key);
+                d.remove_temp::<bool>(adopted_key);
+                d.remove_temp::<f32>(self.id.with("tallest-body"));
+            }
+        });
+        let viewport = egui::ViewportId::from_hash_of(self.id);
+
+        // The app behind: dimmed once (however many dialogs are open), its keyboard let go, and
+        // a click on it brings the dialog back to the front.
+        let scrim_pass = window_glass_id().with("scrim-pass");
+        if ctx.data(|d| d.get_temp::<u64>(scrim_pass)) != Some(pass) {
+            ctx.data_mut(|d| d.insert_temp(scrim_pass, pass));
+            if fresh {
+                ctx.memory_mut(|m| m.stop_text_input());
+            }
+            let behind = egui::Modal::new(self.id.with("behind"))
+                .backdrop_color(theme.scrim.color())
+                .frame(egui::Frame::NONE)
+                .show(ctx, |_| {});
+            if behind.backdrop_response.clicked() {
+                ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Focus);
+            }
+            if !self.covered && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                shown.close = true;
+            }
+        }
+
+        let main = ctx.input(|i| i.viewport().inner_rect);
+        let max_body = main.map_or(520.0, |r| (r.height() - 180.0).max(160.0));
+        let size = ctx.data(|d| d.get_temp::<Vec2>(size_key));
+        let estimate = size.unwrap_or(Vec2::new(self.width + 2.0 * PAD, 240.0));
+        let center = main.map_or(Pos2::new(640.0, 400.0), |r| r.center());
+        let title = format!("{} · climinal", self.title);
+        let builder = egui::ViewportBuilder::default()
+            .with_title(title.clone())
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_taskbar(false)
+            .with_resizable(false)
+            .with_active(true)
+            .with_inner_size(estimate)
+            .with_position((center - estimate / 2.0).round())
+            // Shown once it has been measured, so it never flashes at the wrong size.
+            .with_visible(size.is_some());
+        let measured = ctx.show_viewport_immediate(viewport, builder, |ui, _class| {
+            let ctx = ui.ctx().clone();
+            if ctx.input(|i| i.viewport().close_requested()) {
+                // Alt+F4 is Cancel; the app closes the window when it stops drawing it.
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                shown.close = true;
+            }
+            let full = ui.max_rect();
+            // Over the blurred app: a tint, so text reads whatever is behind.
+            ui.painter()
+                .rect_filled(full, 0.0, theme.dialog_glass.color());
+            let card = ui.scope_builder(egui::UiBuilder::new().max_rect(full), |ui| {
+                self.card(ui, &mut shown, &mut content, max_body, WINDOW_RADIUS);
+            });
+            let top = !egui::Popup::is_any_open(&ctx) && !self.covered;
+            self.keys(&ctx, top, &mut shown);
+            card.response.rect.size()
+        });
+        let measured = measured.round();
+        if size != Some(measured) && measured.x > 0.0 && measured.y > 0.0 {
+            ctx.data_mut(|d| d.insert_temp(size_key, measured));
+            if size.is_none() {
+                ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Focus);
+            }
+            ctx.request_repaint();
+        }
+        if !ctx.data(|d| d.get_temp::<bool>(adopted_key).unwrap_or(false))
+            && super::backdrop::adopt_dialog(&title, glass.backdrop, glass.dark)
+        {
+            ctx.data_mut(|d| d.insert_temp(adopted_key, true));
+        }
+        if shown.close || shown.enter {
+            ctx.data_mut(|d| d.remove_temp::<f32>(self.id.with("tallest-body")));
+        }
+        shown
+    }
+
+    /// Esc and Enter, when this dialog has the keyboard (`top`).
+    fn keys(&self, ctx: &egui::Context, top: bool, shown: &mut Shown) {
         if top {
             shown.close |= ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         }
@@ -223,9 +304,90 @@ impl<'a> Dialog<'a> {
                 });
         }
         if shown.close || shown.enter {
-            ctx.data_mut(|d| d.remove_temp::<f32>(tallest));
+            ctx.data_mut(|d| d.remove_temp::<f32>(self.id.with("tallest-body")));
         }
-        shown
+    }
+
+    /// The card's content: header, scrolling body, footer band, and the light on its top edge.
+    fn card(
+        &self,
+        ui: &mut Ui,
+        shown: &mut Shown,
+        content: &mut impl FnMut(&mut Ui, Part),
+        max_body: f32,
+        radius: f32,
+    ) {
+        let theme = self.theme;
+        // The body never shrinks while the dialog is open, so the footer doesn't jump when a
+        // choice hides fields.
+        let tallest = self.id.with("tallest-body");
+        ui.set_width(self.width + 2.0 * PAD);
+        // Light falling on the glass from above: a sheen fading out down the header.
+        let card_top = ui.max_rect();
+        sheen(
+            ui.painter(),
+            Rect::from_min_size(card_top.min, Vec2::new(card_top.width(), 120.0)),
+            theme.panel_highlight.color().gamma_multiply(0.3),
+        );
+        controls_style(ui);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // Placeholders in the dialog's own dim colour.
+        ui.visuals_mut().weak_text_color = Some(theme.dialog_text_dim.color());
+        let top = ui.max_rect().top();
+        self.header(ui, shown);
+        let min_body = ui.data(|d| d.get_temp::<f32>(tallest)).unwrap_or(0.0);
+        let body = egui::Frame::new()
+            .inner_margin(Margin {
+                left: PAD as i8,
+                right: PAD as i8,
+                top: 2,
+                bottom: 16,
+            })
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt(self.id.with("body"))
+                    .max_height(max_body)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.set_min_height(min_body.min(max_body));
+                        ui.spacing_mut().item_spacing.y = 8.0;
+                        content(ui, Part::Body);
+                    });
+            });
+        let height = body.response.rect.height() - 18.0;
+        if height > min_body {
+            ui.data_mut(|d| d.insert_temp(tallest, height));
+        }
+        let r = (radius - 1.0).max(0.0) as u8;
+        let footer = egui::Frame::new()
+            .fill(theme.inset_fill.color())
+            .corner_radius(CornerRadius {
+                nw: 0,
+                ne: 0,
+                sw: r,
+                se: r,
+            })
+            .inner_margin(Margin::symmetric(PAD as i8, 14))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    content(ui, Part::Footer);
+                });
+            });
+        let line = footer.response.rect.top();
+        ui.painter().hline(
+            footer.response.rect.x_range(),
+            line,
+            Stroke::new(1.0, theme.panel_rim.color()),
+        );
+        // The light catching the card's top edge.
+        let card_rect = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=line);
+        ui.painter().hline(
+            (card_rect.left() + radius)..=(card_rect.right() - radius),
+            top + 0.5,
+            Stroke::new(1.0, theme.panel_highlight.color()),
+        );
     }
 
     fn header(&self, ui: &mut Ui, shown: &mut Shown) {
@@ -293,6 +455,19 @@ impl<'a> Dialog<'a> {
     }
 }
 
+/// `color` at the top of `rect`, fading to nothing at its bottom.
+pub fn sheen(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let mut mesh = egui::Mesh::default();
+    let clear = Color32::TRANSPARENT;
+    mesh.colored_vertex(rect.left_top(), color);
+    mesh.colored_vertex(rect.right_top(), color);
+    mesh.colored_vertex(rect.left_bottom(), clear);
+    mesh.colored_vertex(rect.right_bottom(), clear);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 3, 2);
+    painter.add(mesh);
+}
+
 /// A Phosphor glyph as a dialog's header icon ([`Dialog::icon`]).
 pub fn glyph(
     glyph: &'static str,
@@ -311,7 +486,7 @@ pub fn glyph(
     }
 }
 
-/// The âœ• in a dialog's header.
+/// The ✕ in a dialog's header.
 fn close_button(ui: &mut Ui, theme: &Theme) -> Response {
     // Not a Tab stop: Esc does the same.
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::CLICK);
@@ -427,7 +602,7 @@ pub fn error(ui: &mut Ui, text: impl Into<String>, theme: &Theme) -> Response {
     )
 }
 
-/// A warning, as a tinted chip: `âš  text`.
+/// A warning, as a tinted chip: `⚠ text`.
 pub fn warning(ui: &mut Ui, text: &str, theme: &Theme) -> Response {
     let color = theme.warning.color();
     egui::Frame::new()

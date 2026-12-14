@@ -133,6 +133,12 @@ pub fn maximized_inset(pixels_per_point: f32) -> f32 {
 
 /// Applies the decided backdrop to the native window. Falls back to solid if the call fails.
 pub fn apply(window: &impl HasWindowHandle, wanted: Backdrop, dark: bool) -> Backdrop {
+    #[cfg(windows)]
+    win::remember_main(window);
+    apply_to(window, wanted, dark)
+}
+
+fn apply_to(window: &impl HasWindowHandle, wanted: Backdrop, dark: bool) -> Backdrop {
     if wanted.is_glass() {
         set_dark_mode(window, dark);
     }
@@ -175,6 +181,21 @@ pub fn set_dark_mode(window: &impl HasWindowHandle, dark: bool) {
     win::set_dark_mode(window, dark);
     #[cfg(not(windows))]
     let _ = (window, dark);
+}
+
+/// A dialog opened as a window of its own (titled `title`, made by this thread) gets the main
+/// window's glass and belongs to it (or to the dialog it opened over): it stays above it, has no
+/// taskbar button and minimizes with it. False while the window isn't there yet.
+pub fn adopt_dialog(title: &str, wanted: Backdrop, dark: bool) -> bool {
+    #[cfg(windows)]
+    {
+        win::adopt_dialog(title, wanted, dark)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (title, wanted, dark);
+        false
+    }
 }
 
 /// Undecorated windows don't get Windows 11's rounded corners automatically; ask DWM for them.
@@ -302,6 +323,98 @@ mod win {
                 std::mem::size_of::<i32>() as u32,
             );
         }
+    }
+
+    use std::cell::RefCell;
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumThreadWindows, GWLP_HWNDPARENT, GetWindowTextW, IsWindow, SetWindowLongPtrW,
+    };
+
+    /// The main window's handle, once its backdrop is applied.
+    static MAIN: AtomicIsize = AtomicIsize::new(0);
+
+    thread_local! {
+        /// Dialog windows adopted so far, the newest last (dead ones are dropped on the way).
+        static DIALOGS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn hwnd_of(window: &impl HasWindowHandle) -> Option<isize> {
+        match window.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+            _ => None,
+        }
+    }
+
+    pub fn remember_main(window: &impl HasWindowHandle) {
+        if let Some(h) = hwnd_of(window) {
+            MAIN.store(h, Ordering::Relaxed);
+        }
+    }
+
+    /// This thread's top-level window titled `title`.
+    fn find_by_title(title: &str) -> Option<isize> {
+        struct Search {
+            want: Vec<u16>,
+            found: isize,
+        }
+        unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> i32 {
+            // SAFETY: `lparam` is the `Search` passed below, alive for the whole enumeration.
+            let search = unsafe { &mut *(lparam as *mut Search) };
+            let mut buf = [0u16; 256];
+            // SAFETY: `hwnd` comes from the enumeration; the buffer length is passed.
+            let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+            if len > 0 && buf[..len as usize] == search.want[..] {
+                search.found = hwnd as isize;
+                return 0;
+            }
+            1
+        }
+        let mut search = Search {
+            want: title.encode_utf16().collect(),
+            found: 0,
+        };
+        // SAFETY: the callback only reads window text and writes into `search`, which outlives
+        // the call.
+        unsafe {
+            EnumThreadWindows(
+                GetCurrentThreadId(),
+                Some(each),
+                &mut search as *mut Search as LPARAM,
+            );
+        }
+        (search.found != 0).then_some(search.found)
+    }
+
+    pub fn adopt_dialog(title: &str, wanted: super::Backdrop, dark: bool) -> bool {
+        let Some(hwnd) = find_by_title(title) else {
+            return false;
+        };
+        let owner = DIALOGS.with(|d| {
+            let mut d = d.borrow_mut();
+            // SAFETY: IsWindow accepts any value and only says whether it is a live window.
+            d.retain(|&h| h != hwnd && unsafe { IsWindow(h as HWND) } != 0);
+            let owner = d.last().copied().unwrap_or(MAIN.load(Ordering::Relaxed));
+            d.push(hwnd);
+            owner
+        });
+        if owner != 0 {
+            // SAFETY: both are live top-level windows of this thread; setting the owner keeps the
+            // dialog above it and off the taskbar.
+            unsafe {
+                SetWindowLongPtrW(hwnd as HWND, GWLP_HWNDPARENT, owner);
+            }
+        }
+        let Some(raw) = std::num::NonZeroIsize::new(hwnd) else {
+            return false;
+        };
+        let raw = RawWindowHandle::Win32(raw_window_handle::Win32WindowHandle::new(raw));
+        // SAFETY: the handle is a live window of this thread for the duration of these calls.
+        let handle = unsafe { raw_window_handle::WindowHandle::borrow_raw(raw) };
+        super::apply_to(&handle, wanted, dark);
+        true
     }
 
     pub fn round_corners(window: &impl HasWindowHandle) {

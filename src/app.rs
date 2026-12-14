@@ -1925,11 +1925,20 @@ impl App {
         };
 
         let theme = self.theme.clone();
-        if self.backdrop.is_glass() && theme.glass {
+        let glass = self.backdrop.is_glass() && theme.glass;
+        if glass {
             // A light tint over the OS glass keeps text readable on any wallpaper.
             ui.painter()
                 .rect_filled(ctx.viewport_rect(), 0.0, theme.glass_tint.color());
         }
+        // Over glass, dialogs are glass windows of their own, blurring the app behind them.
+        dialog::set_window_glass(
+            &ctx,
+            glass.then_some(dialog::WindowGlass {
+                backdrop: self.backdrop,
+                dark: theme.dark,
+            }),
+        );
 
         let style = titlebar::TitlebarStyle {
             icon: self.app_icon.as_ref(),

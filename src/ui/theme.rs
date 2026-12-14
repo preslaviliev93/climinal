@@ -84,6 +84,9 @@ pub struct Theme {
     pub panel_shadow: Hex,
     /// Dialogs and popups float over content, so they need more opacity than panels.
     pub dialog_fill: Hex,
+    /// A dialog that is a window of its own over a glass window: its tint over the blur of the
+    /// app behind it. Lighter than `dialog_fill`, so the glass shows.
+    pub dialog_glass: Hex,
     /// Laid over the window while a dialog is open, to set the dialog apart.
     pub scrim: Hex,
     /// Wells sunk into a surface: a segmented control's track, a dialog's footer band.
@@ -189,6 +192,7 @@ impl Theme {
             panel_highlight: Hex::rgba(255, 255, 255, 80),
             panel_shadow: Hex::rgba(0, 0, 0, 70),
             dialog_fill: Hex::rgba(34, 34, 38, 240),
+            dialog_glass: Hex::rgba(36, 36, 40, 200),
             scrim: Hex::rgba(0, 0, 0, 110),
             inset_fill: Hex::rgba(0, 0, 0, 46),
             raised_fill: Hex::rgba(255, 255, 255, 34),
@@ -199,7 +203,7 @@ impl Theme {
             text: Hex::rgb(242, 242, 245),
             text_dim: Hex::rgb(222, 222, 228),
             text_faint: Hex::rgb(214, 214, 222),
-            dialog_text_dim: Hex::rgb(170, 170, 178),
+            dialog_text_dim: Hex::rgb(184, 184, 192),
             accent: Hex::rgb(104, 236, 216),
             on_accent: Hex::rgb(20, 20, 22),
             success: Hex::rgb(110, 238, 188),
@@ -228,6 +232,7 @@ impl Theme {
             panel_highlight: Hex::rgba(255, 255, 255, 230),
             panel_shadow: Hex::rgba(0, 0, 0, 40),
             dialog_fill: Hex::rgba(250, 250, 249, 242),
+            dialog_glass: Hex::rgba(250, 250, 249, 208),
             scrim: Hex::rgba(0, 0, 0, 56),
             inset_fill: Hex::rgba(0, 0, 0, 15),
             raised_fill: Hex::rgba(255, 255, 255, 235),
@@ -263,6 +268,7 @@ impl Theme {
             panel_rim: Hex::rgb(46, 46, 50),
             panel_highlight: Hex::rgb(58, 58, 63),
             dialog_fill: Hex::rgb(32, 32, 36),
+            dialog_glass: Hex::rgb(32, 32, 36),
             widget_fill: Hex::rgb(40, 40, 44),
             widget_hover: Hex::rgb(50, 50, 55),
             widget_active: Hex::rgb(62, 62, 68),
@@ -281,6 +287,7 @@ impl Theme {
             panel_rim: Hex::rgb(222, 221, 218),
             panel_highlight: Hex::rgb(255, 255, 255),
             dialog_fill: Hex::rgb(255, 255, 255),
+            dialog_glass: Hex::rgb(255, 255, 255),
             widget_fill: Hex::rgb(242, 241, 239),
             widget_hover: Hex::rgb(232, 231, 228),
             widget_active: Hex::rgb(220, 219, 216),
@@ -679,7 +686,19 @@ mod tests {
                 };
                 let panel = over(t.panel_fill.color(), over(t.panel_shadow.color(), chrome));
                 let dialog = over(t.dialog_fill.color(), chrome);
-                let grounds = [("glass", chrome), ("panel", panel), ("dialog", dialog)];
+                // A dialog window blurs the app behind it, which is no brighter or darker than
+                // the desktop extremes.
+                let dialog_window = if t.glass {
+                    over(t.dialog_glass.color(), backdrop)
+                } else {
+                    dialog
+                };
+                let grounds = [
+                    ("glass", chrome),
+                    ("panel", panel),
+                    ("dialog", dialog),
+                    ("dialog window", dialog_window),
+                ];
                 let widgets = [
                     ("widget", t.widget_fill),
                     ("hovered widget", t.widget_hover),
@@ -708,25 +727,27 @@ mod tests {
                 }
                 // A dialog's footer band and a segmented control's track are sunk into the
                 // dialog; a selected segment is raised out of the track.
-                let well = over(t.inset_fill.color(), dialog);
-                let segment = over(t.raised_fill.color(), well);
-                for (name, colour, bg) in [
-                    ("text on a well", t.text, well),
-                    ("text_dim on a well", t.text_dim, well),
-                    ("dialog_text_dim on a dialog", t.dialog_text_dim, dialog),
-                    ("dialog_text_dim on a well", t.dialog_text_dim, well),
-                    (
-                        "dialog_text_dim on a field",
-                        t.dialog_text_dim,
-                        over(t.widget_fill.color(), dialog),
-                    ),
-                    ("text on a selected segment", t.text, segment),
-                    ("danger on a well", t.danger, well),
-                    ("success on a well", t.success, well),
-                    ("on_accent on accent", t.on_accent, rgb(t.accent)),
-                ] {
-                    let r = contrast(rgb(colour), bg);
-                    assert!(r >= 4.5, "{}: {name} over {backdrop:?} is {r:.2}:1", t.name);
+                for dialog in [dialog, dialog_window] {
+                    let well = over(t.inset_fill.color(), dialog);
+                    let segment = over(t.raised_fill.color(), well);
+                    for (name, colour, bg) in [
+                        ("text on a well", t.text, well),
+                        ("text_dim on a well", t.text_dim, well),
+                        ("dialog_text_dim on a dialog", t.dialog_text_dim, dialog),
+                        ("dialog_text_dim on a well", t.dialog_text_dim, well),
+                        (
+                            "dialog_text_dim on a field",
+                            t.dialog_text_dim,
+                            over(t.widget_fill.color(), dialog),
+                        ),
+                        ("text on a selected segment", t.text, segment),
+                        ("danger on a well", t.danger, well),
+                        ("success on a well", t.success, well),
+                        ("on_accent on accent", t.on_accent, rgb(t.accent)),
+                    ] {
+                        let r = contrast(rgb(colour), bg);
+                        assert!(r >= 4.5, "{}: {name} over {backdrop:?} is {r:.2}:1", t.name);
+                    }
                 }
                 let term = over(t.terminal_background(), chrome);
                 assert!(contrast(rgb(t.terminal_fg), term) >= 7.0, "{}", t.name);
@@ -743,6 +764,7 @@ mod tests {
                 ("window_bg", t.window_bg),
                 ("glass_tint", t.glass_tint),
                 ("dialog_fill", t.dialog_fill),
+                ("dialog_glass", t.dialog_glass),
                 ("panel_fill", t.panel_fill),
                 ("terminal_bg", t.terminal_bg),
                 ("text", t.text),
