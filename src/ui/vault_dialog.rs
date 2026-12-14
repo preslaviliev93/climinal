@@ -166,11 +166,7 @@ pub fn show(
     let icon = if reset {
         dialog::glyph(egui_phosphor::regular::TRASH, theme.danger.color(), theme)
     } else {
-        dialog::glyph(
-            egui_phosphor::regular::LOCK_KEY,
-            theme.accent.color(),
-            theme,
-        )
+        dialog::glyph(egui_phosphor::regular::LOCK_KEY, theme.accent_fg(), theme)
     };
     let mut ready = false;
     let mut clicked = dialog::Actions::default();

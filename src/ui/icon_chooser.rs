@@ -88,7 +88,7 @@ impl IconDialog {
     fn default_color(&self, theme: &Theme) -> Color32 {
         match self.kind {
             Kind::Bookmark => theme.text_dim.color(),
-            Kind::Folder => theme.accent.color(),
+            Kind::Folder => theme.accent_fg(),
         }
     }
 
@@ -126,7 +126,7 @@ pub fn show(ctx: &egui::Context, d: &mut IconDialog, cache: &IconCache, theme: &
         .width(440.0)
         .icon(dialog::glyph(
             egui_phosphor::regular::SHAPES,
-            theme.accent.color(),
+            theme.accent_fg(),
             theme,
         ))
         .show(ctx, |ui, part| match part {
@@ -333,7 +333,7 @@ fn grid(
                             ui.painter().rect_stroke(
                                 rect.shrink(1.0),
                                 theme.radius_widget,
-                                egui::Stroke::new(1.0, theme.accent.color()),
+                                egui::Stroke::new(1.0, theme.accent_fg()),
                                 egui::StrokeKind::Inside,
                             );
                         }

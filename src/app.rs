@@ -813,7 +813,7 @@ impl App {
             .subtitle("Lightweight terminal, SSH and Telnet client.")
             .icon(dialog::glyph(
                 egui_phosphor::regular::TERMINAL_WINDOW,
-                theme.accent.color(),
+                theme.accent_fg(),
                 theme,
             ))
             .show(ctx, |ui, part| match part {
@@ -1425,7 +1425,7 @@ fn login_dialog(
         .width(360.0)
         .icon(dialog::glyph(
             egui_phosphor::regular::KEY,
-            theme.accent.color(),
+            theme.accent_fg(),
             theme,
         ))
         .show(ctx, |ui, part| match part {
@@ -1485,7 +1485,7 @@ fn host_key_dialog(ctx: &egui::Context, prompt: &Arc<HostKeyPrompt>, theme: &The
             format!("New host: {}", prompt.host),
             dialog::glyph(
                 egui_phosphor::regular::SHIELD_CHECK,
-                theme.accent.color(),
+                theme.accent_fg(),
                 theme,
             ),
         ),
@@ -2138,7 +2138,7 @@ impl App {
         if status == VaultStatus::Unlocked {
             // The open and closed padlocks look alike at this size: a dot marks "unlocked".
             let dot = button.rect.right_bottom() - Vec2::new(6.0, 6.0);
-            ui.painter().circle_filled(dot, 3.0, theme.accent.color());
+            ui.painter().circle_filled(dot, 3.0, theme.accent_fg());
         }
         if button.clicked() {
             match status {

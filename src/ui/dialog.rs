@@ -548,7 +548,7 @@ fn focus_ring(ui: &Ui, resp: &Response, rect: Rect, radius: f32, theme: &Theme) 
         ui.painter().rect_stroke(
             rect.expand(2.0),
             radius + 2.0,
-            Stroke::new(2.0, theme.accent.color()),
+            Stroke::new(2.0, theme.accent_fg()),
             StrokeKind::Outside,
         );
     }

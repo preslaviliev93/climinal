@@ -197,7 +197,7 @@ fn job_row(ui: &mut egui::Ui, row: &Row<'_>, theme: &Theme) -> Option<TransferAc
     let color = match state {
         JobState::Failed(_) => theme.danger.color(),
         JobState::Done => theme.success.color(),
-        _ => theme.accent.color(),
+        _ => theme.accent_fg(),
     };
     painter.text(
         Pos2::new(rect.left() + 9.0, rect.top() + 14.0),

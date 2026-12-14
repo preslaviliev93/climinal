@@ -96,7 +96,7 @@ impl MultiPaste {
             .width(560.0)
             .icon(dialog::glyph(
                 egui_phosphor::regular::CLIPBOARD_TEXT,
-                theme.accent.color(),
+                theme.accent_fg(),
                 theme,
             ))
             // The text is multi-line: Enter is a new line, Ctrl+Enter pastes (taken above).

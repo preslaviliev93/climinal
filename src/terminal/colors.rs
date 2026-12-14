@@ -30,14 +30,15 @@ const fn rgb(hex: u32) -> Color32 {
 impl ColorScheme {
     pub const DEFAULT_DARK: ColorScheme = ColorScheme {
         name: Cow::Borrowed("default-dark"),
-        foreground: rgb(0xe4e4e8),
+        // The mockup's terminal: text #F4F4F5, prompt green #5EE0A8, folder yellow #E8C26A.
+        foreground: rgb(0xf4f4f5),
         background: rgb(0x0e0e10),
-        cursor: rgb(0x68ecd8),
+        cursor: rgb(0x3dd9c1),
         ansi: [
             rgb(0x26262a),
             rgb(0xff6b6b),
-            rgb(0x4fe0a5),
-            rgb(0xffc95e),
+            rgb(0x5ee0a8),
+            rgb(0xe8c26a),
             rgb(0x5ea7ff),
             rgb(0xc792ea),
             rgb(0x5ec8ff),
@@ -55,14 +56,15 @@ impl ColorScheme {
 
     pub const DEFAULT_LIGHT: ColorScheme = ColorScheme {
         name: Cow::Borrowed("default-light"),
-        foreground: rgb(0x202024),
-        background: rgb(0xfdfdfc),
-        cursor: rgb(0x045046),
+        // The mockup's terminal: text #1C1C1E, prompt green #0E7F55, folder yellow #8A5A00.
+        foreground: rgb(0x1c1c1e),
+        background: rgb(0xffffff),
+        cursor: rgb(0x0b6b5e),
         ansi: [
             rgb(0x202024),
             rgb(0xc8323c),
-            rgb(0x10965f),
-            rgb(0xa86b00),
+            rgb(0x0e7f55),
+            rgb(0x8a5a00),
             rgb(0x1f5fbf),
             rgb(0x9b3fb5),
             rgb(0x0b7f9c),

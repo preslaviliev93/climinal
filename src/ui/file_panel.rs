@@ -438,7 +438,7 @@ pub fn show(
                     ui.painter().rect_stroke(
                         follow_button.rect.shrink(1.0),
                         theme.radius_widget,
-                        egui::Stroke::new(1.0, theme.accent.color()),
+                        egui::Stroke::new(1.0, theme.accent_fg()),
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -795,7 +795,7 @@ fn list_row(
     }
     let mid = rect.center().y;
     let (icon, icon_color) = match e.kind {
-        EntryKind::Dir => (ph::FOLDER, theme.accent.color()),
+        EntryKind::Dir => (ph::FOLDER, theme.accent_fg()),
         EntryKind::Symlink => (ph::LINK_SIMPLE, theme.text_dim.color()),
         EntryKind::File => (ph::FILE, theme.text_dim.color()),
         EntryKind::Other => (ph::FILE_DASHED, theme.text_faint.color()),

@@ -126,7 +126,7 @@ pub fn show(ctx: &egui::Context, d: &mut ImportDialog, theme: &Theme) -> Outcome
         .subtitle("From OpenSSH's config, PuTTY or MobaXterm")
         .icon(dialog::glyph(
             egui_phosphor::regular::DOWNLOAD_SIMPLE,
-            theme.accent.color(),
+            theme.accent_fg(),
             theme,
         ))
         .show(ctx, |ui, part| match part {

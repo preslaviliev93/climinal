@@ -179,7 +179,11 @@ pub fn show(ctx: &egui::Context, dlg: &mut OpDialog, theme: &Theme) -> Outcome {
     let properties = matches!(dlg.kind, Kind::Properties { .. });
     let busy = dlg.busy;
     let can = problem.is_none() && !busy;
-    let icon_color = if danger { theme.danger } else { theme.accent };
+    let icon_color = if danger {
+        theme.danger
+    } else {
+        theme.accent_fg_hex()
+    };
     let mut clicked = dialog::Actions::default();
     let shown = Dialog::new("file-op", title, theme)
         .width(380.0)

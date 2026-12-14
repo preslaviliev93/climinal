@@ -282,7 +282,7 @@ pub fn dividers(
             ui.painter().rect_filled(
                 line,
                 CornerRadius::same(1),
-                theme.accent.color().gamma_multiply(shown),
+                theme.accent_fg().gamma_multiply(shown),
             );
         }
     }
@@ -294,7 +294,7 @@ pub fn focus_ring(painter: &egui::Painter, rect: Rect, inside: bool, theme: &The
     painter.rect_stroke(
         rect,
         theme.panel_radius(),
-        Stroke::new(1.5, theme.accent.color()),
+        Stroke::new(1.5, theme.accent_fg()),
         if inside {
             StrokeKind::Inside
         } else {
@@ -341,7 +341,7 @@ pub fn drop_preview(painter: &egui::Painter, rect: Rect, side: Side, theme: &The
         half.shrink(2.0),
         theme.panel_radius(),
         theme.accent.color().gamma_multiply(0.18),
-        Stroke::new(1.5, theme.accent.color()),
+        Stroke::new(1.5, theme.accent_fg()),
         StrokeKind::Inside,
     );
 }

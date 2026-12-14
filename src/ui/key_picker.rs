@@ -99,7 +99,7 @@ pub fn choices(
                 .monospace()
                 .color(theme.text_dim.color()),
             match info.source {
-                KeySource::Vault(_) => RichText::new("  vault").small().color(theme.accent.color()),
+                KeySource::Vault(_) => RichText::new("  vault").small().color(theme.accent_fg()),
                 KeySource::File(_) => RichText::new(""),
             },
         );

@@ -268,7 +268,7 @@ pub fn show(ctx: &egui::Context, ed: &mut Editor, app: &Context, theme: &Theme) 
         .icon_color
         .as_deref()
         .and_then(icon_set::parse_color)
-        .unwrap_or(theme.accent.color());
+        .unwrap_or(theme.accent_fg());
     let title = if ed.is_new {
         "New bookmark"
     } else {
@@ -843,7 +843,7 @@ fn secret_field(
     let (hint, action) = if *forget {
         (
             "Will be forgotten when you save",
-            Some(("Undo", theme.accent)),
+            Some(("Undo", theme.accent_fg_hex())),
         )
     } else if saved && text.is_empty() {
         (

@@ -788,7 +788,7 @@ fn hover_link(
     };
     drop(term);
     ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    let stroke = Stroke::new(1.0, theme.accent.color());
+    let stroke = Stroke::new(1.0, theme.accent_fg());
     let last_col = geo.cols.saturating_sub(1);
     for line in link.start.line.0..=link.end.line.0 {
         let row = line + offset;

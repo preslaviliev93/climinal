@@ -161,7 +161,7 @@ pub fn show(
         .subtitle(subtitle)
         .icon(dialog::glyph(
             egui_phosphor::regular::KEY,
-            theme.accent.color(),
+            theme.accent_fg(),
             theme,
         ))
         .show(ctx, |ui, part| match part {
@@ -325,7 +325,7 @@ fn key_row(
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (place, color) = match &info.source {
-                        KeySource::Vault(_) => ("vault".to_owned(), theme.accent.color()),
+                        KeySource::Vault(_) => ("vault".to_owned(), theme.accent_fg()),
                         KeySource::File(_) => (info.source.place(), theme.text_faint.color()),
                     };
                     ui.add(egui::Label::new(RichText::new(place).small().color(color)).truncate());

@@ -71,6 +71,7 @@ pub fn show(
                 ("dim", theme.text_dim),
                 ("faint", theme.text_faint),
                 ("accent", theme.accent),
+                ("accent text", theme.accent_fg_hex()),
                 ("success", theme.success),
                 ("warning", theme.warning),
                 ("danger", theme.danger),

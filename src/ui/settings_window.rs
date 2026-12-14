@@ -176,7 +176,7 @@ pub fn show(
         .subtitle("Changes apply at once and are saved to settings.toml.")
         .icon(dialog::glyph(
             egui_phosphor::regular::GEAR_SIX,
-            theme.accent.color(),
+            theme.accent_fg(),
             theme,
         ))
         // Several pages have multi-line boxes; the settings apply as they are typed anyway.
@@ -262,7 +262,7 @@ fn nav_item(ui: &mut egui::Ui, page: Page, on: bool, theme: &Theme) -> egui::Res
         p.rect_stroke(
             rect,
             theme.widget_radius(),
-            egui::Stroke::new(2.0, theme.accent.color()),
+            egui::Stroke::new(2.0, theme.accent_fg()),
             egui::StrokeKind::Inside,
         );
     }

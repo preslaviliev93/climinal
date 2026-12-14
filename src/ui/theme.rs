@@ -106,7 +106,12 @@ pub struct Theme {
     /// it can sit further from `text` than `text_dim`, which must hold up on bare glass.
     pub dialog_text_dim: Hex,
 
+    /// Fills in the accent colour: the primary button, a switch's track, a focused field's rim.
     pub accent: Hex,
+    /// The accent for icons, links and thin lines, which must stand out from the ground like text.
+    /// None: `accent` (a light theme's bright fill needs a darker teal for these).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent_text: Option<Hex>,
     /// Text and icons on an accent fill (the primary button, a switch's knob).
     pub on_accent: Hex,
     pub success: Hex,
@@ -186,32 +191,34 @@ impl Theme {
             dark: true,
             glass: true,
             window_bg: Hex::rgb(24, 24, 27),
-            glass_tint: Hex::rgba(20, 20, 22, 110),
-            panel_fill: Hex::rgba(255, 255, 255, 14),
-            panel_rim: Hex::rgba(255, 255, 255, 30),
-            panel_highlight: Hex::rgba(255, 255, 255, 80),
+            // The mockup's colours exactly (owner's choice, 2026-12-14).
+            glass_tint: Hex::rgba(28, 28, 30, 107),
+            panel_fill: Hex::rgba(255, 255, 255, 13),
+            panel_rim: Hex::rgba(255, 255, 255, 36),
+            panel_highlight: Hex::rgba(255, 255, 255, 77),
             panel_shadow: Hex::rgba(0, 0, 0, 70),
             dialog_fill: Hex::rgba(34, 34, 38, 240),
-            dialog_glass: Hex::rgba(36, 36, 40, 200),
-            scrim: Hex::rgba(0, 0, 0, 110),
+            dialog_glass: Hex::rgba(46, 46, 50, 97),
+            scrim: Hex::rgba(0, 0, 0, 56),
             inset_fill: Hex::rgba(0, 0, 0, 46),
-            raised_fill: Hex::rgba(255, 255, 255, 34),
-            widget_fill: Hex::rgba(255, 255, 255, 16),
+            raised_fill: Hex::rgba(255, 255, 255, 43),
+            widget_fill: Hex::rgba(255, 255, 255, 18),
             widget_hover: Hex::rgba(255, 255, 255, 30),
             widget_active: Hex::rgba(255, 255, 255, 40),
-            widget_rim: Hex::rgba(255, 255, 255, 34),
-            text: Hex::rgb(242, 242, 245),
-            text_dim: Hex::rgb(222, 222, 228),
-            text_faint: Hex::rgb(214, 214, 222),
-            dialog_text_dim: Hex::rgb(184, 184, 192),
-            accent: Hex::rgb(104, 236, 216),
+            widget_rim: Hex::rgba(255, 255, 255, 41),
+            text: Hex::rgb(244, 244, 245),
+            text_dim: Hex::rgb(185, 185, 192),
+            text_faint: Hex::rgb(185, 185, 192),
+            dialog_text_dim: Hex::rgb(185, 185, 192),
+            accent: Hex::rgb(61, 217, 193),
+            accent_text: None,
             on_accent: Hex::rgb(20, 20, 22),
-            success: Hex::rgb(110, 238, 188),
-            warning: Hex::rgb(255, 210, 120),
+            success: Hex::rgb(94, 224, 168),
+            warning: Hex::rgb(255, 201, 94),
             danger: Hex::rgb(255, 198, 198),
             terminal_bg: Hex::rgb(14, 14, 16),
-            terminal_fg: Hex::rgb(228, 228, 232),
-            terminal_bg_opacity: 0.80,
+            terminal_fg: Hex::rgb(244, 244, 245),
+            terminal_bg_opacity: 0.66,
             radius_panel: 12,
             radius_widget: 8,
             radius_dialog: 16,
@@ -226,32 +233,34 @@ impl Theme {
             dark: false,
             glass: true,
             window_bg: Hex::rgb(243, 242, 240),
-            glass_tint: Hex::rgba(250, 249, 247, 110),
-            panel_fill: Hex::rgba(255, 255, 255, 110),
-            panel_rim: Hex::rgba(255, 255, 255, 160),
-            panel_highlight: Hex::rgba(255, 255, 255, 230),
+            // The mockup's colours exactly (owner's choice, 2026-12-14).
+            glass_tint: Hex::rgba(255, 255, 255, 107),
+            panel_fill: Hex::rgba(255, 255, 255, 102),
+            panel_rim: Hex::rgba(0, 0, 0, 26),
+            panel_highlight: Hex::rgba(255, 255, 255, 242),
             panel_shadow: Hex::rgba(0, 0, 0, 40),
             dialog_fill: Hex::rgba(250, 250, 249, 242),
-            dialog_glass: Hex::rgba(250, 250, 249, 208),
-            scrim: Hex::rgba(0, 0, 0, 56),
+            dialog_glass: Hex::rgba(255, 255, 255, 128),
+            scrim: Hex::rgba(255, 255, 255, 31),
             inset_fill: Hex::rgba(0, 0, 0, 15),
-            raised_fill: Hex::rgba(255, 255, 255, 235),
-            widget_fill: Hex::rgba(255, 255, 255, 120),
-            widget_hover: Hex::rgba(255, 255, 255, 180),
+            raised_fill: Hex::rgb(255, 255, 255),
+            widget_fill: Hex::rgba(255, 255, 255, 158),
+            widget_hover: Hex::rgba(255, 255, 255, 200),
             widget_active: Hex::rgba(232, 232, 234, 220),
-            widget_rim: Hex::rgba(0, 0, 0, 34),
+            widget_rim: Hex::rgba(0, 0, 0, 33),
             text: Hex::rgb(28, 28, 30),
-            text_dim: Hex::rgb(62, 62, 68),
-            text_faint: Hex::rgb(70, 70, 76),
-            dialog_text_dim: Hex::rgb(92, 92, 98),
-            accent: Hex::rgb(4, 80, 70),
-            on_accent: Hex::rgb(255, 255, 255),
-            success: Hex::rgb(4, 80, 52),
-            warning: Hex::rgb(98, 58, 0),
+            text_dim: Hex::rgb(85, 85, 92),
+            text_faint: Hex::rgb(85, 85, 92),
+            dialog_text_dim: Hex::rgb(85, 85, 92),
+            accent: Hex::rgb(61, 217, 193),
+            accent_text: Some(Hex::rgb(11, 107, 94)),
+            on_accent: Hex::rgb(20, 20, 22),
+            success: Hex::rgb(14, 127, 85),
+            warning: Hex::rgb(138, 90, 0),
             danger: Hex::rgb(140, 16, 28),
-            terminal_bg: Hex::rgb(253, 253, 252),
-            terminal_fg: Hex::rgb(32, 32, 36),
-            terminal_bg_opacity: 0.85,
+            terminal_bg: Hex::rgb(255, 255, 255),
+            terminal_fg: Hex::rgb(28, 28, 30),
+            terminal_bg_opacity: 0.72,
             radius_panel: 12,
             radius_widget: 8,
             radius_dialog: 16,
@@ -337,6 +346,15 @@ impl Theme {
             .gamma_multiply(self.terminal_bg_opacity.clamp(0.0, 1.0))
     }
 
+    /// The accent for icons, links and thin lines (`accent_text`, else `accent`).
+    pub fn accent_fg(&self) -> Color32 {
+        self.accent_fg_hex().color()
+    }
+
+    pub fn accent_fg_hex(&self) -> Hex {
+        self.accent_text.unwrap_or(self.accent)
+    }
+
     /// The UI font at the scale's `title` size (and so on below).
     pub fn title_font(&self) -> FontId {
         FontId::proportional(self.size.title)
@@ -419,9 +437,9 @@ impl Theme {
         // Placeholders and other weak text: dim text, which is checked for contrast (egui's
         // default, text at 60 % alpha, isn't).
         v.weak_text_color = Some(self.text_dim.color());
-        v.hyperlink_color = self.accent.color();
+        v.hyperlink_color = self.accent_fg();
         v.selection.bg_fill = self.accent.color().gamma_multiply(0.35);
-        v.selection.stroke = Stroke::new(1.0, self.accent.color());
+        v.selection.stroke = Stroke::new(1.0, self.accent_fg());
         v.panel_fill = self.panel_fill.color();
         v.window_fill = self.dialog_fill.color();
         v.window_stroke = Stroke::new(1.0, self.panel_rim.color());
@@ -595,9 +613,9 @@ mod tests {
         assert_eq!(clear.glass_tint.0.a(), 0);
         assert!((clear.terminal_bg_opacity - 0.4).abs() < f32::EPSILON);
         let half = base.clone().adjusted(0.5, None);
-        assert_eq!(half.glass_tint.0.a(), 55);
+        assert_eq!(half.glass_tint.0.a(), 54);
         let dense = base.clone().adjusted(2.0, None);
-        assert_eq!(dense.glass_tint.0.a(), 220, "twice the tint");
+        assert_eq!(dense.glass_tint.0.a(), 214, "twice the tint");
         assert_eq!(dense.terminal_bg_opacity, base.terminal_bg_opacity);
         assert_eq!(base.clone().adjusted(1.0, None), base);
         // A solid theme is opaque whatever the settings say.
@@ -669,14 +687,29 @@ mod tests {
     /// Every text colour is at least 4.5:1 wherever it is drawn: the bare glass (title bar),
     /// panels (over their own shadow, as drawn) and dialogs; text also on every button and field
     /// fill, and dim text (placeholders) on a resting field. Hovered and pressed widgets draw
-    /// `text`. Glass themes are checked with the brightest and darkest Acrylic behind them.
+    /// `text`. The light themes' green and amber are the mockup's own and get 3.5:1; they are
+    /// always drawn next to an icon (â— and âš ).
+    ///
+    /// Glass themes are checked over the desktop they are made for: a dark one behind the dark
+    /// theme (the darkest Acrylic), a light one behind the light theme (the brightest). The
+    /// owner chose the mockup's colours exactly (2026-12-14), which do not hold 4.5:1 over the
+    /// opposite: a white window behind glass-dark brings its grey labels to 2.3..3.6:1, a black
+    /// one behind glass-light to 3.7..4.2:1. The glass tint setting darkens or lightens the glass
+    /// for those desktops.
     #[test]
     fn text_is_readable_on_every_ground() {
         for t in Theme::builtin() {
             let backdrops: Vec<[f32; 3]> = match (t.glass, t.dark) {
-                (true, true) => DARK_ACRYLIC.iter().map(|&v| [v; 3]).collect(),
-                (true, false) => LIGHT_ACRYLIC.iter().map(|&v| [v; 3]).collect(),
+                (true, true) => vec![[DARK_ACRYLIC[0]; 3]],
+                (true, false) => vec![[LIGHT_ACRYLIC[1]; 3]],
                 (false, _) => vec![rgb(t.window_bg)],
+            };
+            let least = |name: &str| {
+                if !t.dark && (name.starts_with("success") || name.starts_with("warning")) {
+                    3.5
+                } else {
+                    4.5
+                }
             };
             for backdrop in backdrops {
                 let chrome = if t.glass {
@@ -709,7 +742,7 @@ mod tests {
                     ("text", t.text, 3),
                     ("text_dim", t.text_dim, 1),
                     ("text_faint", t.text_faint, 0),
-                    ("accent", t.accent, 0),
+                    ("accent text", t.accent_fg_hex(), 0),
                     ("success", t.success, 0),
                     ("warning", t.warning, 0),
                     ("danger", t.danger, 0),
@@ -719,7 +752,7 @@ mod tests {
                     for (ground, bg) in grounds.iter().chain(extra) {
                         let r = contrast(rgb(colour), *bg);
                         assert!(
-                            r >= 4.5,
+                            r >= least(name),
                             "{}: {name} on {ground} over {backdrop:?} is {r:.2}:1",
                             t.name
                         );
@@ -746,7 +779,11 @@ mod tests {
                         ("on_accent on accent", t.on_accent, rgb(t.accent)),
                     ] {
                         let r = contrast(rgb(colour), bg);
-                        assert!(r >= 4.5, "{}: {name} over {backdrop:?} is {r:.2}:1", t.name);
+                        assert!(
+                            r >= least(name),
+                            "{}: {name} over {backdrop:?} is {r:.2}:1",
+                            t.name
+                        );
                     }
                 }
                 let term = over(t.terminal_background(), chrome);

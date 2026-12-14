@@ -261,7 +261,7 @@ fn drop_hint(ui: &egui::Ui, rect: Rect, target: Option<&str>, theme: &Theme) {
     painter.rect_stroke(
         area,
         theme.radius_widget,
-        egui::Stroke::new(2.0, theme.accent.color()),
+        egui::Stroke::new(2.0, theme.accent_fg()),
         egui::StrokeKind::Inside,
     );
     let text = match target {

@@ -608,7 +608,7 @@ fn query_field(
         Vec2::splat(28.0),
     );
     let key_color = if chosen_key {
-        theme.accent.color()
+        theme.accent_fg()
     } else {
         theme.text_dim.color()
     };
@@ -963,7 +963,7 @@ fn tree_row(
         painter.rect_stroke(
             shape_r,
             8.0,
-            egui::Stroke::new(1.5, theme.accent.color()),
+            egui::Stroke::new(1.5, theme.accent_fg()),
             egui::StrokeKind::Inside,
         );
     }
@@ -999,7 +999,7 @@ fn tree_row(
                 let color = style
                     .and_then(|s| s.color.as_deref())
                     .and_then(icon_set::parse_color)
-                    .unwrap_or(theme.accent.color());
+                    .unwrap_or(theme.accent_fg());
                 icons.resolve(ui.ctx(), Some(chosen), ph::FOLDER).paint(
                     painter,
                     Pos2::new(x + 7.5, mid),
@@ -1028,7 +1028,7 @@ fn tree_row(
                 .icon_color
                 .as_deref()
                 .and_then(parse_hex)
-                .map_or(theme.accent.color(), |c| c.color());
+                .map_or(theme.accent_fg(), |c| c.color());
             icons
                 .resolve(ui.ctx(), bookmark.icon.as_deref(), kind_icon(bookmark))
                 .paint(painter, Pos2::new(x + 7.5, mid), 15.0, color);
@@ -1307,7 +1307,11 @@ fn dialogs(
         Dialog::RenameFolder { path, .. } => path.clone(),
         _ => String::new(),
     };
-    let icon_color = if danger { theme.danger } else { theme.accent };
+    let icon_color = if danger {
+        theme.danger
+    } else {
+        theme.accent_fg_hex()
+    };
     let mut ready = true;
     let mut clicked = dlg::Actions::default();
     let shown = dlg::Dialog::new("bookmark-folder", title, theme)
