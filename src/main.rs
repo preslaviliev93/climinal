@@ -68,7 +68,7 @@ fn main() -> eframe::Result {
     let settings = match &paths {
         Ok(p) => match Settings::load_or_create(&p.settings_file()) {
             Ok((s, outcome)) => {
-                tracing::info!(?outcome, portable = p.portable, dir = %p.config_dir.display(), "settings loaded");
+                tracing::info!(?outcome, portable = p.portable, packaged = p.packaged, dir = %p.config_dir.display(), "settings loaded");
                 s
             }
             Err(e) => {

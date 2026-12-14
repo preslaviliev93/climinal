@@ -88,6 +88,24 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # The Microsoft Store package (T9.8), for uploading in Partner Center. Not a release
+      # download: it is unsigned until the Store signs it. Pre-releases have no Store version.
+      - name: Build the Microsoft Store package
+        if: steps.version.outputs.prerelease != 'true'
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-msix.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Keep the Store package for Partner Center
+        if: steps.version.outputs.prerelease != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: climinal-${{ steps.version.outputs.version }}-store
+          path: target/package/climinal-${{ steps.version.outputs.version }}-store.msix*
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Write SHA256SUMS.txt
         id: files
         shell: pwsh
