@@ -117,5 +117,5 @@ if ($CertThumbprint) {
 }
 
 $hash = (Get-FileHash -Algorithm SHA256 $msix).Hash.ToLowerInvariant()
-"{0} *{1}" -f $hash, (Split-Path $msix -Leaf) | Set-Content -Encoding ascii "$msix.sha256"
+[IO.File]::WriteAllText("$msix.sha256", ("{0}  {1}`n" -f $hash, (Split-Path $msix -Leaf)))
 Write-Host ("{0} ({1:N1} MB, version {2})" -f $msix, ((Get-Item $msix).Length / 1MB), $msixVersion)

@@ -5,12 +5,16 @@ Text for Partner Center, kept here so each submission starts from the same words
 
 ## Properties
 
-- **Category:** Developer tools
+- **Category:** Developer tools, subcategory Networking; secondary category Utilities & tools
+- **Personal information:** "Yes, my product uses personal information". climinal sends nothing to
+  its authors, but it keeps sign-in details (user names, passwords, keys) in its vault and sends
+  them to the servers the user connects to, and the Store counts credentials as personal
+  information.
 - **Privacy policy URL:** https://github.com/preslaviliev93/climinal#privacy-policy
 - **Website:** https://github.com/preslaviliev93/climinal
 - **Support contact info:** https://github.com/preslaviliev93/climinal/issues
 - **Product declarations:** none apply. The app doesn't depend on non-Microsoft drivers or NT
-  services, and it doesn't collect data.
+  services.
 
 ## Submission options: restricted capability
 
