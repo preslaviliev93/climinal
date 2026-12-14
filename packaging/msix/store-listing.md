@@ -13,8 +13,20 @@ Text for Partner Center, kept here so each submission starts from the same words
 - **Privacy policy URL:** https://github.com/preslaviliev93/climinal#privacy-policy
 - **Website:** https://github.com/preslaviliev93/climinal
 - **Support contact info:** https://github.com/preslaviliev93/climinal/issues
-- **Product declarations:** none apply. The app doesn't depend on non-Microsoft drivers or NT
-  services.
+- **Product declarations:** "install to alternate drives" stays checked. "Include this app's data
+  in automatic backups to OneDrive" is unchecked: the data holds `bookmarks.toml` (host and user
+  names, not encrypted) and a vault that DPAPI ties to this PC, so a restored copy couldn't be
+  opened anyway. The app doesn't depend on non-Microsoft drivers or NT services, and accessibility
+  is not tested, so those stay unchecked.
+- **System requirements:** Keyboard minimum, Mouse recommended; nothing else.
+- **Display mode:** none (Mixed Reality only).
+- **Support info:** phone and address empty (they are shown publicly).
+
+## Packages
+
+Upload `climinal-X.Y.Z-store.msix`, unsigned (the Store signs it). Device families: Windows 10/11
+Desktop only; "Let Microsoft decide… future device families" unchecked. The Arm notice is about
+AArch32 and doesn't apply: x64 runs under emulation on Windows 11 on Arm.
 
 ## Submission options: restricted capability
 
@@ -24,6 +36,18 @@ Text for Partner Center, kept here so each submission starts from the same words
 > WSL and a bundled busybox-w32 Linux shell) through the Windows pseudo console, connects to
 > SSH/SFTP and Telnet servers, and opens and saves files the user chooses. These need a full-trust
 > desktop process. It collects no data and has no telemetry.
+
+Publishing hold: publish as soon as it passes certification.
+
+## Notes for certification (Additional Testing Information)
+
+> No account or server is needed to test. On start climinal opens a local PowerShell tab; the "+"
+> menu opens Command Prompt, WSL (if installed) and a built-in Linux shell (busybox). SSH/Telnet
+> sessions need a server the tester chooses. The vault master password is set by the tester on
+> first use. The app starts cmd, PowerShell and bash by design (it is a terminal), so it is not
+> intended for Windows in S mode.
+
+The last sentence answers the WACK "Blocked executables" result before a reviewer asks.
 
 ## Age rating (IARC questionnaire)
 
@@ -76,13 +100,18 @@ user-generated content shared with others. Expected result: 3+ / Everyone.
 - Light and dark glass themes and terminal color schemes
 - No telemetry, open source (MIT)
 
-**Search terms** (7 at most): ssh client, sftp, terminal, telnet, mobaxterm alternative, putty
-alternative, wsl
+**Search terms** (7 at most): ssh client, sftp, terminal, telnet, ssh, scp, wsl. No other
+products' names: Store policy forbids misleading keywords, and "putty/mobaxterm alternative" risks
+a certification failure (naming them in the description is fine, the import is real).
+
+**Developed by:** preslaviliev93
 
 **Copyright and trademark info:** © 2026 preslaviliev93
 
-**Screenshots** (1366×768 or larger, PNG): `assets/screenshots/hero-dark.png`,
-`assets/screenshots/hero-light.png`, `assets/screenshots/editor.png`.
+**Screenshots** (Desktop, 1366×768 or larger, PNG): `assets/screenshots/hero-dark.png` and
+`assets/screenshots/hero-light.png` (1512×972). `assets/screenshots/editor.png` is 1312×892, too
+narrow: retake it at 1366 px wide or more before adding it. No Store logos or trailers: the
+listing uses the package icon.
 
 ## Pricing and availability
 
