@@ -291,6 +291,28 @@ fn page(
         Page::Appearance => {
             dialog::labeled(ui, "Theme", theme, |ui| {
                 combo(ui, "theme", &mut s.theme, c.themes, theme);
+                // With `auto` the terminal follows the theme; otherwise say why it doesn't.
+                if !s.color_scheme.eq_ignore_ascii_case("auto") {
+                    note(
+                        ui,
+                        &format!(
+                            "The terminal keeps its own colours ({}, under Terminal colours below) on every theme.",
+                            s.color_scheme
+                        ),
+                    );
+                    if dialog::button(
+                        ui,
+                        None,
+                        "Let the terminal follow the theme",
+                        Kind::Normal,
+                        true,
+                        theme,
+                    )
+                    .clicked()
+                    {
+                        s.color_scheme = "auto".into();
+                    }
+                }
             });
 
             dialog::labeled(ui, "Window glass", theme, |ui| {
@@ -316,6 +338,19 @@ fn page(
                         ui,
                         "Acrylic blurs what is behind the window; Mica tints it.",
                     ),
+                }
+            });
+
+            ui.add_enabled_ui(c.no_glass.is_none(), |ui| {
+                let mut desktop = s.behind_glass.eq_ignore_ascii_case("desktop");
+                if dialog::toggle_row(
+                    ui,
+                    &mut desktop,
+                    "Show the desktop behind the glass",
+                    "Off: the theme's own colours, the same on any wallpaper.",
+                    theme,
+                ) {
+                    s.behind_glass = if desktop { "desktop" } else { "colors" }.to_owned();
                 }
             });
 
@@ -356,6 +391,9 @@ fn page(
                 }
             });
 
+            // The terminal's own looks, apart from the theme: the user mistook the colour
+            // scheme for the theme, so they are set apart under a heading.
+            dialog::section(ui, "Terminal", theme);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 dialog::labeled(ui, "Font", theme, |ui| {
@@ -375,7 +413,7 @@ fn page(
                 });
             });
 
-            dialog::labeled(ui, "Colour scheme", theme, |ui| {
+            dialog::labeled(ui, "Terminal colours", theme, |ui| {
                 combo(ui, "scheme", &mut s.color_scheme, c.schemes, theme);
                 swatches(ui, c.scheme);
                 for p in c.scheme_problems {
@@ -383,7 +421,7 @@ fn page(
                 }
                 note(
                     ui,
-                    r"Your own: schemes\*.toml in the settings folder, read when this window opens.",
+                    r"The terminal's colours only; the window's theme is set above. auto follows the theme; any other scheme keeps its colours on every theme. Your own: schemes\*.toml in the settings folder, read when this window opens.",
                 );
             });
         }
@@ -997,9 +1035,29 @@ mod tests {
             frame(&ctx, win, s, &c, Vec::new()).1
         };
         let t = texts(&mut win, &mut s);
-        for want in ["my-own", "Cascadia Mono", "17.5"] {
+        assert!(t.iter().any(|(x, _)| x == "my-own"), "my-own in {t:?}");
+        // The font and its size are below the fold of the Appearance page: scroll to them.
+        let page = find(&t, "Window glass");
+        let wheel = |dy: f32| {
+            vec![
+                egui::Event::PointerMoved(page),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, dy),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        frame(&ctx, &mut win, &mut s, &c, wheel(-600.0));
+        let t = texts(&mut win, &mut s);
+        for want in ["Cascadia Mono", "17.5"] {
             assert!(t.iter().any(|(x, _)| x == want), "{want} in {t:?}");
         }
+        // Back to the top, so the scrolling (smoothed over frames) does not reach the next pages.
+        frame(&ctx, &mut win, &mut s, &c, wheel(600.0));
+        texts(&mut win, &mut s);
         win.page = Page::Ssh;
         let t = texts(&mut win, &mut s);
         assert!(t.iter().any(|(x, _)| x == "password agent"));

@@ -76,6 +76,10 @@ pub struct Theme {
     pub window_bg: Hex,
     /// Tint painted over the OS glass so text stays readable on any wallpaper.
     pub glass_tint: Hex,
+    /// The scene painted behind the glass in place of the desktop (the default; see
+    /// `Settings::behind_glass`): a ground and four soft colour blobs, as in the mockup.
+    pub scene_ground: Hex,
+    pub scene_blobs: [Hex; 4],
 
     pub panel_fill: Hex,
     pub panel_rim: Hex,
@@ -110,7 +114,7 @@ pub struct Theme {
     pub accent: Hex,
     /// The accent for icons, links and thin lines, which must stand out from the ground like text.
     /// None: `accent` (a light theme's bright fill needs a darker teal for these).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accent_text: Option<Hex>,
     /// Text and icons on an accent fill (the primary button, a switch's knob).
     pub on_accent: Hex,
@@ -122,6 +126,12 @@ pub struct Theme {
     pub terminal_fg: Hex,
     /// 0.0 = fully see-through, 1.0 = opaque. Applied on top of `terminal_bg`'s own alpha.
     pub terminal_bg_opacity: f32,
+    /// The terminal's green and yellow (normal and bright) with the Automatic colour scheme:
+    /// the prompt and the path. None: the default scheme's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_green: Option<Hex>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_yellow: Option<Hex>,
 
     pub radius_panel: u8,
     pub radius_widget: u8,
@@ -176,8 +186,32 @@ impl Default for TypeScale {
 
 impl Default for Theme {
     fn default() -> Self {
-        Theme::glass_dark()
+        Theme::aurora(true)
     }
+}
+
+/// The colours a scene theme ([`Theme::scene_theme`]) puts on the mockup's glass: the theme
+/// mockups' values exactly (owner's choice, 2026-12-15).
+struct Scene {
+    /// The desk behind the glass.
+    ground: Hex,
+    blobs: [Hex; 4],
+    /// The window's tint over the scene.
+    tint: Hex,
+    /// The side panels' fill: the scene's colour, faintly.
+    panel: Hex,
+    /// The terminal's background (opaque; the theme's opacity applies).
+    term: Hex,
+    accent: Hex,
+    /// A light theme's accent for icons and links (a dark theme uses `accent`).
+    accent_text: Hex,
+    /// The terminal's green and yellow with the Automatic scheme: the prompt and the path.
+    green: Hex,
+    yellow: Hex,
+}
+
+impl Scene {
+    const NONE: [Hex; 4] = [Hex::rgba(0, 0, 0, 0); 4];
 }
 
 impl Theme {
@@ -193,6 +227,9 @@ impl Theme {
             window_bg: Hex::rgb(24, 24, 27),
             // The mockup's colours exactly (owner's choice, 2026-12-14).
             glass_tint: Hex::rgba(28, 28, 30, 107),
+            // No colours behind the glass: the mockup's ground alone (aurora has its scene).
+            scene_ground: Hex::rgb(24, 24, 26),
+            scene_blobs: Scene::NONE,
             panel_fill: Hex::rgba(255, 255, 255, 13),
             panel_rim: Hex::rgba(255, 255, 255, 36),
             panel_highlight: Hex::rgba(255, 255, 255, 77),
@@ -219,6 +256,8 @@ impl Theme {
             terminal_bg: Hex::rgb(14, 14, 16),
             terminal_fg: Hex::rgb(244, 244, 245),
             terminal_bg_opacity: 0.66,
+            terminal_green: None,
+            terminal_yellow: None,
             radius_panel: 12,
             radius_widget: 8,
             radius_dialog: 16,
@@ -235,6 +274,10 @@ impl Theme {
             window_bg: Hex::rgb(243, 242, 240),
             // The mockup's colours exactly (owner's choice, 2026-12-14).
             glass_tint: Hex::rgba(255, 255, 255, 107),
+            // Brighter than the mockup's desk (236, 232, 226): with no colours on it, that
+            // warm grey reads as dull (aurora-light keeps the mockup's).
+            scene_ground: Hex::rgb(247, 246, 244),
+            scene_blobs: Scene::NONE,
             panel_fill: Hex::rgba(255, 255, 255, 102),
             panel_rim: Hex::rgba(0, 0, 0, 26),
             panel_highlight: Hex::rgba(255, 255, 255, 242),
@@ -261,6 +304,8 @@ impl Theme {
             terminal_bg: Hex::rgb(255, 255, 255),
             terminal_fg: Hex::rgb(28, 28, 30),
             terminal_bg_opacity: 0.72,
+            terminal_green: None,
+            terminal_yellow: None,
             radius_panel: 12,
             radius_widget: 8,
             radius_dialog: 16,
@@ -306,8 +351,158 @@ impl Theme {
             ..Self::glass_light()
         }
     }
+    /// A glass theme with colours of its own on the mockup's dark or light glass: the scene
+    /// behind the glass, the window tint, the side panels, the terminal and the accent.
+    fn scene_theme(name: &str, dark: bool, s: Scene) -> Self {
+        let base = if dark {
+            Self::glass_dark()
+        } else {
+            Self::glass_light()
+        };
+        Self {
+            name: name.into(),
+            scene_ground: s.ground,
+            scene_blobs: s.blobs,
+            glass_tint: s.tint,
+            panel_fill: s.panel,
+            terminal_bg: s.term,
+            accent: s.accent,
+            // A dark theme's bright accent reads as text as it is; a light one needs it darker.
+            accent_text: (!dark).then_some(s.accent_text),
+            terminal_green: Some(s.green),
+            terminal_yellow: Some(s.yellow),
+            ..base
+        }
+    }
+
+    /// The default: the mockup's orange, pink, teal and purple light; teal accent.
+    pub fn aurora(dark: bool) -> Self {
+        let s = if dark {
+            Scene {
+                ground: Hex::rgb(24, 24, 26),
+                blobs: [
+                    Hex::rgb(255, 138, 61),
+                    Hex::rgb(255, 79, 123),
+                    Hex::rgb(33, 201, 166),
+                    Hex::rgb(194, 91, 240),
+                ],
+                tint: Hex::rgba(28, 28, 30, 107),
+                panel: Hex::rgba(61, 217, 193, 23),
+                term: Hex::rgb(14, 14, 16),
+                accent: Hex::rgb(61, 217, 193),
+                accent_text: Hex::rgb(11, 107, 94),
+                green: Hex::rgb(94, 224, 168),
+                yellow: Hex::rgb(255, 201, 94),
+            }
+        } else {
+            Scene {
+                ground: Hex::rgb(236, 232, 226),
+                blobs: [
+                    Hex::rgb(255, 178, 122),
+                    Hex::rgb(255, 143, 171),
+                    Hex::rgb(126, 227, 200),
+                    Hex::rgb(217, 163, 245),
+                ],
+                tint: Hex::rgba(255, 255, 255, 107),
+                panel: Hex::rgba(214, 246, 238, 128),
+                term: Hex::rgb(255, 255, 255),
+                accent: Hex::rgb(61, 217, 193),
+                accent_text: Hex::rgb(11, 107, 94),
+                green: Hex::rgb(14, 127, 85),
+                yellow: Hex::rgb(138, 90, 0),
+            }
+        };
+        Self::scene_theme(if dark { "aurora-dark" } else { "aurora-light" }, dark, s)
+    }
+
+    /// Amber, coral and rose light; orange accent.
+    pub fn sunset(dark: bool) -> Self {
+        let s = if dark {
+            Scene {
+                ground: Hex::rgb(25, 23, 22),
+                blobs: [
+                    Hex::rgb(255, 176, 59),
+                    Hex::rgb(255, 107, 87),
+                    Hex::rgb(232, 72, 120),
+                    Hex::rgb(255, 214, 102),
+                ],
+                tint: Hex::rgba(30, 26, 24, 107),
+                panel: Hex::rgba(255, 159, 67, 26),
+                term: Hex::rgb(16, 14, 13),
+                accent: Hex::rgb(255, 159, 67),
+                accent_text: Hex::rgb(150, 72, 0),
+                green: Hex::rgb(255, 201, 94),
+                yellow: Hex::rgb(255, 138, 107),
+            }
+        } else {
+            Scene {
+                ground: Hex::rgb(240, 233, 226),
+                blobs: [
+                    Hex::rgb(255, 200, 140),
+                    Hex::rgb(255, 165, 145),
+                    Hex::rgb(244, 155, 185),
+                    Hex::rgb(255, 226, 150),
+                ],
+                tint: Hex::rgba(255, 252, 248, 107),
+                panel: Hex::rgba(255, 230, 205, 128),
+                term: Hex::rgb(255, 255, 255),
+                accent: Hex::rgb(255, 159, 67),
+                accent_text: Hex::rgb(150, 72, 0),
+                green: Hex::rgb(150, 72, 0),
+                yellow: Hex::rgb(178, 58, 42),
+            }
+        };
+        Self::scene_theme(if dark { "sunset-dark" } else { "sunset-light" }, dark, s)
+    }
+
+    /// Violet, pink and peach light; violet accent.
+    pub fn orchid(dark: bool) -> Self {
+        let s = if dark {
+            Scene {
+                ground: Hex::rgb(24, 22, 26),
+                blobs: [
+                    Hex::rgb(199, 125, 255),
+                    Hex::rgb(255, 95, 170),
+                    Hex::rgb(232, 121, 249),
+                    Hex::rgb(255, 150, 120),
+                ],
+                tint: Hex::rgba(28, 26, 32, 107),
+                panel: Hex::rgba(236, 130, 236, 26),
+                term: Hex::rgb(14, 12, 16),
+                accent: Hex::rgb(214, 140, 255),
+                accent_text: Hex::rgb(122, 47, 181),
+                green: Hex::rgb(233, 168, 255),
+                yellow: Hex::rgb(255, 155, 200),
+            }
+        } else {
+            Scene {
+                ground: Hex::rgb(238, 233, 240),
+                blobs: [
+                    Hex::rgb(225, 192, 255),
+                    Hex::rgb(255, 172, 206),
+                    Hex::rgb(240, 184, 250),
+                    Hex::rgb(255, 202, 182),
+                ],
+                tint: Hex::rgba(255, 252, 255, 107),
+                panel: Hex::rgba(248, 222, 248, 128),
+                term: Hex::rgb(255, 255, 255),
+                accent: Hex::rgb(214, 140, 255),
+                accent_text: Hex::rgb(122, 47, 181),
+                green: Hex::rgb(122, 47, 181),
+                yellow: Hex::rgb(176, 48, 110),
+            }
+        };
+        Self::scene_theme(if dark { "orchid-dark" } else { "orchid-light" }, dark, s)
+    }
+
     pub fn builtin() -> Vec<Theme> {
         vec![
+            Self::aurora(true),
+            Self::aurora(false),
+            Self::sunset(true),
+            Self::sunset(false),
+            Self::orchid(true),
+            Self::orchid(false),
             Self::glass_dark(),
             Self::glass_light(),
             Self::solid_dark(),
@@ -339,11 +534,16 @@ impl Theme {
 
     /// Background for a terminal drawn with a colour scheme whose own background is
     /// `scheme_bg`, at the theme's opacity. (The `auto` scheme takes the theme's terminal
-    /// colours, so it gives [`Theme::terminal_background`].)
+    /// colours, so it gives [`Theme::terminal_background`].) A scheme of the other darkness
+    /// (a dark scheme on a light theme) is drawn nearly opaque: see-through, its dark would mix
+    /// with the light ground into grey.
     pub fn terminal_background_for(&self, scheme_bg: Color32) -> Color32 {
-        scheme_bg
-            .to_opaque()
-            .gamma_multiply(self.terminal_bg_opacity.clamp(0.0, 1.0))
+        let bg = scheme_bg.to_opaque();
+        let mut opacity = self.terminal_bg_opacity.clamp(0.0, 1.0);
+        if is_dark(bg) != self.dark {
+            opacity = opacity.max(MISMATCHED_SCHEME_OPACITY);
+        }
+        bg.gamma_multiply(opacity)
     }
 
     /// The accent for icons, links and thin lines (`accent_text`, else `accent`).
@@ -488,8 +688,10 @@ impl Theme {
     }
 }
 
+/// How opaque a terminal is drawn when its colour scheme is of the other darkness than the theme.
+const MISMATCHED_SCHEME_OPACITY: f32 = 0.92;
+
 /// Whether a colour reads as dark (relative luminance below the middle).
-#[cfg(test)]
 fn is_dark(c: Color32) -> bool {
     let l = 0.2126 * f32::from(c.r()) + 0.7152 * f32::from(c.g()) + 0.0722 * f32::from(c.b());
     l < 128.0
@@ -530,19 +732,24 @@ impl ThemeRegistry {
         self.themes.iter().find(|t| t.name == name)
     }
 
-    /// The theme to actually use: a glass theme without a glass backdrop becomes its solid twin
-    /// (`glass-x` → `solid-x`), or a copy of itself marked non-glass.
+    /// The theme to actually use: a built-in glass theme without a glass backdrop becomes the solid
+    /// theme of its darkness (`solid-dark` / `solid-light`); a custom one, a copy of itself marked
+    /// non-glass.
     pub fn resolve(&self, name: &str, have_glass: bool) -> Theme {
         let theme = self.get(name).cloned().unwrap_or_else(|| {
-            tracing::warn!(name, "unknown theme, using glass-dark");
-            Theme::glass_dark()
+            tracing::warn!(name, "unknown theme, using aurora-dark");
+            Theme::aurora(true)
         });
         if !theme.glass || have_glass {
             return theme;
         }
-        if let Some(twin) = name
-            .strip_prefix("glass-")
-            .and_then(|rest| self.get(&format!("solid-{rest}")))
+        let builtin = Theme::builtin().iter().any(|t| t.name == theme.name);
+        if builtin
+            && let Some(twin) = self.get(if theme.dark {
+                "solid-dark"
+            } else {
+                "solid-light"
+            })
         {
             return twin.clone();
         }
@@ -591,18 +798,19 @@ mod tests {
         let light = ColorScheme::DEFAULT_LIGHT.background;
         for t in Theme::builtin() {
             // The matching scheme keeps the theme's own (see-through) background...
-            let matching = if t.dark { dark } else { light };
+            let matching = t.terminal_bg.color();
             assert_eq!(
                 t.terminal_background_for(matching),
                 t.terminal_background(),
                 "{}",
                 t.name
             );
-            // ...the other one brings its own, at the theme's opacity.
+            // ...the other one brings its own, nearly opaque: see-through, it would go grey.
             let other = if t.dark { light } else { dark };
             let bg = t.terminal_background_for(other);
             assert_eq!(is_dark(bg.to_opaque()), !t.dark, "{}", t.name);
-            assert_eq!(bg.a(), t.terminal_background().a(), "{}", t.name);
+            assert!(bg.a() >= 234, "{}: {}", t.name, bg.a());
+            assert!(bg.a() >= t.terminal_background().a(), "{}", t.name);
         }
     }
 
@@ -630,7 +838,9 @@ mod tests {
         assert_eq!(reg.resolve("glass-dark", false).name, "solid-dark");
         assert_eq!(reg.resolve("glass-light", false).name, "solid-light");
         assert_eq!(reg.resolve("solid-light", true).name, "solid-light");
-        assert_eq!(reg.resolve("nope", true).name, "glass-dark");
+        assert_eq!(reg.resolve("aurora-dark", false).name, "solid-dark");
+        assert_eq!(reg.resolve("sunset-light", false).name, "solid-light");
+        assert_eq!(reg.resolve("nope", true).name, "aurora-dark");
     }
 
     #[test]
@@ -647,7 +857,7 @@ mod tests {
         assert_eq!(ocean.accent, Hex::rgb(0, 255, 170));
         assert_eq!(ocean.text, Theme::glass_dark().text);
         assert!(reg.get("broken").is_none());
-        assert_eq!(reg.names().count(), 5);
+        assert_eq!(reg.names().count(), Theme::builtin().len() + 1);
     }
 
     /// What Windows 11's Acrylic shows under the window's own tint, from screen captures of
@@ -700,8 +910,9 @@ mod tests {
     fn text_is_readable_on_every_ground() {
         for t in Theme::builtin() {
             let backdrops: Vec<[f32; 3]> = match (t.glass, t.dark) {
-                (true, true) => vec![[DARK_ACRYLIC[0]; 3]],
-                (true, false) => vec![[LIGHT_ACRYLIC[1]; 3]],
+                // The measured Acrylic, and the theme's own scene ground that is painted over it.
+                (true, true) => vec![[DARK_ACRYLIC[0]; 3], rgb(t.scene_ground)],
+                (true, false) => vec![[LIGHT_ACRYLIC[1]; 3], rgb(t.scene_ground)],
                 (false, _) => vec![rgb(t.window_bg)],
             };
             let least = |name: &str| {
@@ -717,7 +928,13 @@ mod tests {
                 } else {
                     backdrop
                 };
-                let panel = over(t.panel_fill.color(), over(t.panel_shadow.color(), chrome));
+                // Only a solid panel has an outer shadow under its fill.
+                let under = if t.glass {
+                    chrome
+                } else {
+                    over(t.panel_shadow.color(), chrome)
+                };
+                let panel = over(t.panel_fill.color(), under);
                 let dialog = over(t.dialog_fill.color(), chrome);
                 // A dialog window blurs the app behind it, which is no brighter or darker than
                 // the desktop extremes.
@@ -802,7 +1019,6 @@ mod tests {
                 ("glass_tint", t.glass_tint),
                 ("dialog_fill", t.dialog_fill),
                 ("dialog_glass", t.dialog_glass),
-                ("panel_fill", t.panel_fill),
                 ("terminal_bg", t.terminal_bg),
                 ("text", t.text),
                 ("text_dim", t.text_dim),
@@ -817,6 +1033,15 @@ mod tests {
                     rgb(h)
                 );
             }
+            // A scene theme tints its panels with its colour (orange, green, orchid), never
+            // with blue: blue stays below the larger of red and green.
+            let [r, g, b] = rgb(t.panel_fill);
+            assert!(
+                b - r.max(g) <= 8.0,
+                "{}: panel_fill {:?} leans blue",
+                t.name,
+                [r, g, b]
+            );
         }
     }
 

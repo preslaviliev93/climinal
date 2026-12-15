@@ -13,10 +13,15 @@ pub const SETTINGS_VERSION: u32 = 1;
 #[serde(default)]
 pub struct Settings {
     pub config_version: u32,
-    /// Theme preset name: glass-dark | glass-light | solid-dark | solid-light.
+    /// Theme preset name: aurora-dark (default) | aurora-light | sunset-dark | sunset-light |
+    /// orchid-dark | orchid-light | glass-dark | glass-light | solid-dark | solid-light, or a
+    /// theme file's name.
     pub theme: String,
     /// Window backdrop: auto | acrylic | mica | none.
     pub backdrop: String,
+    /// What the glass shows: colors (the theme's own scene, the same on any wallpaper) |
+    /// desktop (whatever is behind the window). Glass themes only.
+    pub behind_glass: String,
     /// How dense the glass tint is over the desktop: 1.0 = as the theme draws it, 0.0 = clear,
     /// 2.0 = twice as dense. Glass themes only.
     pub glass_intensity: f32,
@@ -129,8 +134,9 @@ impl Default for Settings {
             .collect();
         Self {
             config_version: SETTINGS_VERSION,
-            theme: "glass-dark".into(),
+            theme: "aurora-dark".into(),
             backdrop: "auto".into(),
+            behind_glass: "colors".into(),
             glass_intensity: 1.0,
             terminal_opacity: None,
             default_shell: "pwsh".into(),
@@ -241,7 +247,7 @@ mod tests {
         let (s, outcome) = Settings::load_or_create(&f).unwrap();
         assert_eq!(outcome, LoadOutcome::Loaded);
         assert_eq!(s.font_size, 18.5);
-        assert_eq!(s.theme, "glass-dark");
+        assert_eq!(s.theme, "aurora-dark");
     }
 
     #[test]

@@ -1801,6 +1801,10 @@ impl App {
         let theme = self.theme.clone();
         let glass = self.backdrop.is_glass() && theme.glass;
         if glass {
+            // The theme's own scene in place of the desktop, unless the settings ask for it.
+            if !self.settings.behind_glass.eq_ignore_ascii_case("desktop") {
+                crate::ui::glass::scene(ui.painter(), ctx.viewport_rect(), &theme);
+            }
             // A light tint over the OS glass keeps text readable on any wallpaper.
             ui.painter()
                 .rect_filled(ctx.viewport_rect(), 0.0, theme.glass_tint.color());

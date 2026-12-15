@@ -102,6 +102,15 @@ pub(super) fn terminal_scheme(schemes: &SchemeRegistry, name: &str, theme: &Them
     let mut s = schemes.resolve(name, theme.dark);
     s.background = theme.terminal_bg.color().to_opaque();
     s.foreground = theme.terminal_fg.color();
+    s.cursor = theme.accent.color();
+    if let Some(g) = theme.terminal_green {
+        s.ansi[2] = g.color();
+        s.ansi[10] = g.color();
+    }
+    if let Some(y) = theme.terminal_yellow {
+        s.ansi[3] = y.color();
+        s.ansi[11] = y.color();
+    }
     s
 }
 
@@ -614,17 +623,41 @@ mod tests {
             nord.background,
             eframe::egui::Color32::from_rgb(0x2e, 0x34, 0x40)
         );
-        // The built-in themes' terminal colours are the default schemes' own.
+        // The built-in themes' terminal background, text and cursor are their own; the colour
+        // themes also set the green and yellow (the prompt and the path).
         for t in Theme::builtin() {
             let auto = terminal_scheme(&schemes, "auto", &t);
+            assert_eq!(
+                (auto.background, auto.foreground, auto.cursor),
+                (
+                    t.terminal_bg.color().to_opaque(),
+                    t.terminal_fg.color(),
+                    t.accent.color()
+                ),
+                "{}",
+                t.name
+            );
             let default = if t.dark {
                 ColorScheme::DEFAULT_DARK
             } else {
                 ColorScheme::DEFAULT_LIGHT
             };
+            // A colour the theme sets takes the normal and the bright slot; one it leaves
+            // alone keeps both of the default scheme's.
+            let own = |set: Option<crate::ui::theme::Hex>, i: usize| {
+                let normal = set.map_or(default.ansi[i], |h| h.color());
+                let bright = set.map_or(default.ansi[i + 8], |h| h.color());
+                (normal, bright)
+            };
             assert_eq!(
-                (auto.background, auto.foreground),
-                (default.background, default.foreground),
+                (auto.ansi[2], auto.ansi[10]),
+                own(t.terminal_green, 2),
+                "{}",
+                t.name
+            );
+            assert_eq!(
+                (auto.ansi[3], auto.ansi[11]),
+                own(t.terminal_yellow, 3),
                 "{}",
                 t.name
             );
