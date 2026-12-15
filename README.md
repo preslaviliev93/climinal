@@ -18,7 +18,7 @@ fast app with a Liquid Glass look.
 </div>
 
 <p align="center">
-  <img src="assets/screenshots/hero-dark.png" alt="climinal with three split panes and the bookmarks sidebar">
+  <img src="assets/screenshots/hero-dark.png" alt="climinal in the Aurora dark theme with three split panes and the bookmarks sidebar">
 </p>
 
 ## Why climinal
@@ -51,6 +51,8 @@ into one window, and leaves the rest out.
 - Selection, copy on select, right-click paste, clickable links, configurable scrollback.
 - Nine colour schemes (Solarized, Gruvbox, Dracula, Nord, One Dark, Tokyo Night and more), your
   own schemes from TOML (Alacritty theme files work as they are), any installed monospaced font.
+- Glass themes that recolour the whole window: Aurora (the default), Sunset and Orchid, each in
+  dark and light, plus plain graphite and warm-white glass and solid themes.
 
 ### Shells
 
@@ -90,7 +92,7 @@ into one window, and leaves the rest out.
 - The whole workspace (tabs, split layouts, names) is restored at the next start.
 
 <p align="center">
-  <img src="assets/screenshots/editor.png" width="88%" alt="The bookmark editor">
+  <img src="assets/screenshots/editor.png" width="88%" alt="The bookmark editor open over the main window">
 </p>
 
 ### Security
@@ -104,7 +106,7 @@ into one window, and leaves the rest out.
 - Unencrypted Telnet sessions are clearly marked.
 
 <p align="center">
-  <img src="assets/screenshots/hero-light.png" width="88%" alt="climinal in the glass-light theme">
+  <img src="assets/screenshots/hero-light.png" width="88%" alt="climinal in the Aurora light theme">
 </p>
 
 ## Install

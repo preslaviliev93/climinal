@@ -6,6 +6,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- New screenshots in the README and the Microsoft Store listing, showing the 1.1.0 look: the Aurora dark and light themes with split panes, and the redesigned bookmark editor (T10.9).
+
 ## [1.1.0] - 2026-12-15
 
 ### Changed

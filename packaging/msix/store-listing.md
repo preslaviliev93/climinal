@@ -85,7 +85,18 @@ user-generated content shared with others. Expected result: 3+ / Everyone.
 
 **What's new in this version:**
 
-> First release in the Microsoft Store.
+> A fresh new look for climinal:
+> - New glass themes: Aurora (the new default), Sunset and Orchid, each in dark and light, plus
+>   refreshed graphite and warm-white glass themes.
+> - Redesigned sidebar: one field both searches your bookmarks and connects to user@host.
+> - Every dialog has the same clean glass look; the bookmark editor and settings window are rebuilt
+>   and easier to use.
+> - The interface now uses Windows' own font, Segoe UI Variable, with consistent text sizes
+>   everywhere.
+> - Better contrast: text stays readable in every theme, whatever is behind the window.
+
+(1.1.0. Replace it with the new version's highlights on each update; 1.0.x said "First release in
+the Microsoft Store.")
 
 **Product features** (one per line):
 
@@ -108,10 +119,11 @@ a certification failure (naming them in the description is fine, the import is r
 
 **Copyright and trademark info:** © 2026 preslaviliev93
 
-**Screenshots** (Desktop, 1366×768 or larger, PNG): `assets/screenshots/hero-dark.png` and
-`assets/screenshots/hero-light.png` (1512×972). `assets/screenshots/editor.png` is 1312×892, too
-narrow: retake it at 1366 px wide or more before adding it. No Store logos or trailers: the
-listing uses the package icon.
+**Screenshots** (Desktop, 1366×768 or larger, PNG): `assets/screenshots/hero-dark.png`,
+`assets/screenshots/hero-light.png` and `assets/screenshots/editor.png`, in that order, all 1512×972,
+taken from the v1.1.0 portable build with demo bookmarks only (example.com names and documentation
+IP ranges, no real hosts or user names). No Store logos or trailers: the listing uses the package
+icon.
 
 ## Pricing and availability
 
