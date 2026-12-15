@@ -15,6 +15,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The settings window shows its pages as a list on the left, and every setting with a switch, a segmented control or a drop-down. Clicking the text of a switch also flips it (T10.2).
 - With the Acrylic or Mica backdrop, dialogs open in their own window with the same see-through glass as the main window, instead of an opaque card inside it. A dialog opened from another one stacks above it (T10.2).
 - The glass themes use the mockup's colours exactly: a brighter teal accent (#3DD9C1) for buttons, switches and focused fields, with dark text on it; grey secondary text; more see-through dialogs and terminals; a lighter dimming behind dialogs. In the light theme, icons and links use a dark teal (#0B6B5E), and panel edges are a fine dark line. The default terminal colours follow: a white background in the light theme and teal cursors. Theme files can set the new `accent_text` colour for icons and links; without it they use `accent` as before (T10.3).
+- climinal is in the Microsoft Store: https://apps.microsoft.com/detail/9P12P6Q73782. The Store signs it and keeps it up to date; the README links it (T9.8).
+
 - The sidebar is redesigned. One field both searches the bookmarks and connects: type part of a name or address to filter, or `user@host[:port]` (or `telnet://host`) and press Enter to connect. The arrow keys pick a match, and the key button in the field chooses how quick connect logs in. Rows are taller, the selected one is raised, folders show their bookmark count, and a line at the bottom counts the bookmarks and folders (T10.5).
 
 ## [1.0.1] - 2026-12-14

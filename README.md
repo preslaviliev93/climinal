@@ -109,8 +109,13 @@ into one window, and leaves the rest out.
 
 ## Install
 
-climinal runs on 64-bit Windows 10 (version 1809 or newer) and Windows 11. Download one of these
-from the [Releases](https://github.com/preslaviliev93/climinal/releases) page:
+climinal runs on 64-bit Windows 10 (version 1809 or newer) and Windows 11.
+
+**Microsoft Store.** The easiest way: [get climinal from the Microsoft Store](https://apps.microsoft.com/detail/9P12P6Q73782).
+The Store signs it and keeps it up to date. The Store version has no "Open climinal here" Explorer
+entry and no portable mode.
+
+Or download one of these from the [Releases](https://github.com/preslaviliev93/climinal/releases) page:
 
 | Download | Best for |
 |---|---|
