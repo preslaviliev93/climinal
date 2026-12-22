@@ -64,6 +64,9 @@ pub struct Settings {
     /// Look for a newer release once a day (T11.6). `None`: never asked yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_check: Option<bool>,
+    /// An icon in the notification area with a menu of bookmarks (T11.8).
+    #[serde(default)]
+    pub tray_icon: bool,
     /// The program remote files are edited in: a command line, `{file}` standing for the file
     /// (else it goes last). Empty: Windows' app for the file's type, Notepad when it has none.
     pub editor: String,
@@ -169,6 +172,7 @@ impl Default for Settings {
             osc52_clipboard: false,
             log_dir: String::new(),
             update_check: None,
+            tray_icon: false,
             editor: String::new(),
             file_transfer: crate::config::bookmarks::Transfer::Auto,
             parallel_transfers: 2,

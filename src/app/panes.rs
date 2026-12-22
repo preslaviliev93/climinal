@@ -496,6 +496,7 @@ impl App {
                 PaneAction::Close(p) => self.request_close_pane(tab, p),
                 PaneAction::Connect(p) => self.connect_pane(ctx, tab, p, false),
                 PaneAction::ToggleReceive(p) => self.multi_exec.toggle(p, true),
+                PaneAction::OpenAgain(p) => self.open_like(ctx, tab, p, Place::NEW_TAB),
                 PaneAction::DropBookmark {
                     bookmark,
                     pane,

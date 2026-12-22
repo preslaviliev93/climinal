@@ -634,6 +634,13 @@ fn page(
                     s.update_check = Some(on);
                 }
             }
+            dialog::toggle_row(
+                ui,
+                &mut s.tray_icon,
+                "Show an icon in the notification area",
+                "Its menu opens a bookmark or a shell in a new tab and brings the window up.",
+                theme,
+            );
 
             dialog::section(ui, "Session logs", theme);
             dialog::labeled(ui, "Folder", theme, |ui| {

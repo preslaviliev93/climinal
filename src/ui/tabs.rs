@@ -41,6 +41,8 @@ pub struct TabView<'a> {
     pub icon_color: Option<Color32>,
     /// A bookmark's custom image, drawn instead of `icon`.
     pub image: Option<egui::TextureId>,
+    /// A bookmark's tab colour (T11.8): a mark along the top and a tint.
+    pub color: Option<Color32>,
     pub title: &'a str,
     /// The connection is not encrypted (Telnet): a warning badge on the icon.
     pub unencrypted: bool,
@@ -239,7 +241,7 @@ pub fn show(
                 st.renaming = Some((tab.id, tab.title.to_owned()));
                 st.focus_rename = true;
             }
-            if ui.button("Duplicate").clicked() {
+            if ui.button("Open again").clicked() {
                 actions.push(TabAction::Duplicate(i));
             }
             if ui.button("Split right").clicked() {
@@ -448,6 +450,16 @@ fn paint_tab(
         Color32::TRANSPARENT.lerp_to_gamma(theme.widget_fill.color(), look.hover)
     };
     p.rect_filled(r, radius, fill);
+    if let Some(c) = tab.color {
+        let alpha = if look.active { 0.22 } else { 0.12 };
+        p.rect_filled(r, radius, c.gamma_multiply(alpha));
+        let inset = f32::from(theme.radius_widget);
+        let mark = Rect::from_min_max(
+            Pos2::new(r.left() + inset, r.top() + 1.0),
+            Pos2::new(r.right() - inset, r.top() + 3.0),
+        );
+        p.rect_filled(mark, 1.0, c);
+    }
     if look.active || look.dragged {
         p.rect_stroke(
             r,
@@ -699,6 +711,7 @@ mod tests {
                 id: i as u64 + 100,
                 icon: icons::TERMINAL,
                 icon_color: None,
+                color: None,
                 image: None,
                 title: t,
                 unencrypted: false,
@@ -953,6 +966,7 @@ mod tests {
                         id: t.id.0,
                         icon: t.pane().icon,
                         icon_color: None,
+                        color: None,
                         image: None,
                         title: t.title(),
                         unencrypted: false,
@@ -1077,6 +1091,7 @@ mod tests {
             id,
             icon: icons::TERMINAL,
             icon_color: None,
+            color: None,
             image: None,
             title,
             unencrypted: false,

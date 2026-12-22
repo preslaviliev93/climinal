@@ -176,6 +176,9 @@ pub struct App {
     vault_dialog: Option<VaultDialog>,
     /// Windows lock and sleep notifications (they lock the vault).
     os_events: mpsc::Receiver<OsEvent>,
+    /// The notification area icon (T11.8) and the menu last given to it.
+    tray: os_events::Tray,
+    tray_sent: Option<os_events::TrayMenu>,
     /// A file dialog running on its own thread, and what it is for.
     file_pick: Option<(FilePick, mpsc::Receiver<Option<PathBuf>>)>,
     /// Where `place` last put a pane.
@@ -424,6 +427,7 @@ impl App {
                 || launch.edit.is_some()
                 || launch.file_op.is_some()
                 || launch.settings.is_some());
+        let (os_events, tray) = os_events::watch(cc.egui_ctx.clone());
         let mut app = Self {
             settings,
             prefs,
@@ -476,7 +480,9 @@ impl App {
             frame_stats: FrameStats::new(),
             vault,
             vault_dialog: None,
-            os_events: os_events::watch(cc.egui_ctx.clone()),
+            os_events,
+            tray,
+            tray_sent: None,
             file_pick: None,
             placed: None,
             persist: None,
@@ -1280,6 +1286,9 @@ impl App {
                             .and_then(icon_set::parse_color)
                             .map(|c| theme.readable_icon(c)),
                         image,
+                        color: bookmark
+                            .and_then(|b| b.tab_color.as_deref())
+                            .and_then(icon_set::parse_color),
                         title: t.title(),
                         unencrypted: matches!(p.origin, Origin::Telnet(_)),
                         bell: t.bell,
@@ -1638,6 +1647,7 @@ impl App {
             return;
         }
         self.draw_panes(ui, rect, theme);
+        self.drop_to_upload(ui, rect, theme);
         self.show_notice(ui, rect, theme);
     }
 
@@ -2281,6 +2291,47 @@ impl App {
         }
     }
 
+    /// Keeps the notification area icon and its menu in step with the setting and the
+    /// bookmarks (T11.8). Every frame; nothing is sent while nothing changed.
+    fn tray_tick(&mut self) {
+        let shown = self.settings.tray_icon;
+        let bookmarks = if shown {
+            self.bookmarks
+                .as_ref()
+                .map(|s| {
+                    s.contents()
+                        .bookmarks
+                        .iter()
+                        .take(os_events::TRAY_MAX_BOOKMARKS)
+                        .map(|b| (b.id.clone(), b.name.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let menu = os_events::TrayMenu { shown, bookmarks };
+        if self.tray_sent.as_ref() != Some(&menu) {
+            self.tray.set(menu.clone());
+            self.tray_sent = Some(menu);
+        }
+    }
+
+    /// A click in the tray icon or its menu.
+    fn tray_event(&mut self, ctx: &egui::Context, event: os_events::TrayEvent) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        match event {
+            os_events::TrayEvent::Show => {}
+            os_events::TrayEvent::NewShell => self.open_default_shell(ctx),
+            os_events::TrayEvent::Bookmark(id) => {
+                if let Some(b) = self.find_bookmark(&id) {
+                    self.connect_bookmark(ctx, &b, Place::NEW_TAB);
+                }
+            }
+        }
+    }
+
     /// (Windows Hello is set up on this PC, it is set up for this vault).
     pub(super) fn hello_state(&self) -> (bool, bool) {
         self.vault.as_ref().map_or((false, false), |v| {
@@ -2315,14 +2366,19 @@ impl App {
     /// Windows lock/sleep, idle auto-lock, finished vault work and file dialogs. Every frame.
     fn vault_events(&mut self, ctx: &egui::Context) {
         while let Ok(event) = self.os_events.try_recv() {
+            let why = match event {
+                OsEvent::Tray(ev) => {
+                    self.tray_event(ctx, ev);
+                    continue;
+                }
+                OsEvent::SessionLocked => " (Windows was locked)",
+                OsEvent::Suspending => " (the PC went to sleep)",
+            };
             if self.settings.vault_lock_on_windows_lock {
-                let why = match event {
-                    OsEvent::SessionLocked => " (Windows was locked)",
-                    OsEvent::Suspending => " (the PC went to sleep)",
-                };
                 self.lock_vault(ctx, why);
             }
         }
+        self.tray_tick();
         let Some(vault) = self.vault.as_mut() else {
             return;
         };

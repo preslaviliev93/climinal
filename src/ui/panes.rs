@@ -53,6 +53,8 @@ pub enum PaneAction {
     ToggleZoom(PaneId),
     /// MultiExec: tick the pane in or out.
     ToggleReceive(PaneId),
+    /// "Open again": the same session once more, in a new tab (T11.8).
+    OpenAgain(PaneId),
     /// A divider was dragged: the new ratio of the split at `path`.
     Resize {
         path: Vec<bool>,
@@ -146,6 +148,13 @@ pub fn header(
         if button(icon, tip, "receive") {
             action = Some(PaneAction::ToggleReceive(pane));
         }
+    }
+    if button(
+        icons::COPY,
+        "Open again: the same session in a new tab",
+        "again",
+    ) {
+        action = Some(PaneAction::OpenAgain(pane));
     }
     if view.receives == Some(true) && right - rect.left() > 180.0 {
         // The badge: this pane gets what is typed.

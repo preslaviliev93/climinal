@@ -358,7 +358,7 @@ impl TerminalView {
             }
         }
         pointer::scrollbar(ui, id, rect, session, theme);
-        self.context_menu(ui, &response, session);
+        self.context_menu(ui, &response, session, scheme);
         if let Some(text) = pending {
             paste_confirmation(&ctx, id, session, text, theme);
         }
@@ -367,7 +367,13 @@ impl TerminalView {
 
     /// Right-click menu (only when the program isn't using the mouse, or with Shift held).
     /// With `right_click_paste`, a plain right-click pastes instead.
-    fn context_menu(&mut self, ui: &egui::Ui, response: &Response, session: &mut Session) {
+    fn context_menu(
+        &mut self,
+        ui: &egui::Ui,
+        response: &Response,
+        session: &mut Session,
+        scheme: &ColorScheme,
+    ) {
         let shift = ui.input(|i| i.modifiers.shift);
         let reporting = session.term.lock().mode().intersects(TermMode::MOUSE_MODE);
         let mut open = None;
@@ -389,6 +395,14 @@ impl TerminalView {
                 let copy = Button::new("Copy").shortcut_text(&self.copy_shortcut);
                 if ui.add_enabled(has_selection, copy).clicked() {
                     copy_selection(ui.ctx(), session, false);
+                }
+                let rich = Button::new("Copy with colours");
+                if ui
+                    .add_enabled(has_selection, rich)
+                    .on_hover_text("As HTML, for Word, Outlook, Teams…; plain text alongside")
+                    .clicked()
+                {
+                    copy_selection_html(ui.ctx(), session, scheme);
                 }
                 let paste = Button::new("Paste").shortcut_text(&self.paste_shortcut);
                 if ui.add(paste).clicked() {
@@ -609,6 +623,23 @@ pub fn copy_selection(ctx: &egui::Context, session: &Session, clear: bool) -> bo
     ctx.copy_text(text);
     if clear {
         term.selection = None;
+    }
+    true
+}
+
+/// Copies the selection as HTML with its colours, and as plain text for programs that take no
+/// HTML (T11.8). False if nothing is selected. The clipboard is written here, on the UI thread,
+/// as egui's own copy is; it takes a moment at most.
+pub fn copy_selection_html(ctx: &egui::Context, session: &Session, scheme: &ColorScheme) -> bool {
+    let term = session.term.lock();
+    let Some((html, plain)) = selection::html(&term, scheme) else {
+        return false;
+    };
+    drop(term);
+    let written = arboard::Clipboard::new().and_then(|mut c| c.set_html(html, Some(plain.clone())));
+    if let Err(e) = written {
+        tracing::warn!("cannot copy as HTML, copying plain text: {e}");
+        ctx.copy_text(plain);
     }
     true
 }

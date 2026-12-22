@@ -76,6 +76,8 @@ pub struct Editor {
     forwards: String,
     /// SSH jump hosts (`draft.jump`), as typed.
     jump: String,
+    /// The tab's title (`draft.tab_title`), as typed (T11.8).
+    tab_title: String,
     key: Option<KeySource>,
     password: Zeroizing<String>,
     forget_password: bool,
@@ -110,6 +112,7 @@ impl Editor {
             port: draft.port.map(|p| p.to_string()).unwrap_or_default(),
             forwards: draft.forwards.join("\n"),
             jump: draft.jump.clone().unwrap_or_default(),
+            tab_title: draft.tab_title.clone().unwrap_or_default(),
             key: draft
                 .key
                 .as_deref()
@@ -196,6 +199,10 @@ impl Editor {
         }
         b.shell = b.shell.filter(|s| !s.trim().is_empty());
         b.start_dir = b.start_dir.filter(|s| !s.trim().is_empty());
+        b.tab_title = Some(self.tab_title.trim())
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned);
+        b.tab_color = b.tab_color.filter(|c| !c.is_empty());
         b
     }
 
@@ -685,10 +692,77 @@ fn right_column(
         ui.add_space(8.0);
     }
     session(ui, ed, width, theme);
+    ui.add_space(8.0);
+    tab(ui, ed, width, theme);
     if ed.draft.kind == BookmarkKind::Ssh {
         ui.add_space(8.0);
         forwards(ui, ed, problems, width, theme);
     }
+}
+
+/// Tab colours to pick from (T11.8).
+const TAB_COLORS: [(&str, &str); 8] = [
+    ("#e5484d", "Red"),
+    ("#f76b15", "Orange"),
+    ("#f5d90a", "Yellow"),
+    ("#30a46c", "Green"),
+    ("#12a594", "Teal"),
+    ("#0090ff", "Blue"),
+    ("#8e4ec6", "Purple"),
+    ("#e93d82", "Pink"),
+];
+
+/// The tab's own title and colour (T11.8).
+fn tab(ui: &mut egui::Ui, ed: &mut Editor, width: f32, theme: &Theme) {
+    dialog::section(ui, "Tab", theme);
+    dialog::labeled(ui, "Tab title", theme, |ui| {
+        text(ui, &mut ed.tab_title, "The bookmark's name", width)
+    });
+    dialog::labeled(ui, "Tab colour", theme, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let current = ed.draft.tab_color.as_deref().unwrap_or("");
+            let mut pick: Option<Option<String>> = None;
+            let ring = theme.text.color();
+            // "None" first: a crossed circle.
+            let (r, resp) = ui.allocate_exact_size(egui::Vec2::splat(22.0), egui::Sense::click());
+            let p = ui.painter();
+            p.circle_stroke(
+                r.center(),
+                8.0,
+                egui::Stroke::new(1.5, theme.text_dim.color()),
+            );
+            p.line_segment(
+                [
+                    r.center() + egui::Vec2::new(-5.0, 5.0),
+                    r.center() + egui::Vec2::new(5.0, -5.0),
+                ],
+                egui::Stroke::new(1.5, theme.text_dim.color()),
+            );
+            if current.is_empty() {
+                p.circle_stroke(r.center(), 10.5, egui::Stroke::new(1.5, ring));
+            }
+            if resp.on_hover_text("No colour").clicked() {
+                pick = Some(None);
+            }
+            for (hex, name) in TAB_COLORS {
+                let (r, resp) =
+                    ui.allocate_exact_size(egui::Vec2::splat(22.0), egui::Sense::click());
+                let color = icon_set::parse_color(hex).unwrap_or(theme.accent_fg());
+                let p = ui.painter();
+                p.circle_filled(r.center(), 8.0, color);
+                if current.eq_ignore_ascii_case(hex) {
+                    p.circle_stroke(r.center(), 10.5, egui::Stroke::new(1.5, ring));
+                }
+                if resp.on_hover_text(name).clicked() {
+                    pick = Some(Some(hex.to_owned()));
+                }
+            }
+            if let Some(color) = pick {
+                ed.draft.tab_color = color;
+            }
+        });
+    });
 }
 
 /// SSH port forwards, one per line, started with the session (T11.1).
@@ -1131,6 +1205,8 @@ mod tests {
         b.password_saved = true;
         b.icon = Some("phosphor:database".into());
         b.log = true;
+        b.tab_title = Some("prod".into());
+        b.tab_color = Some("#e5484d".into());
         b
     }
 

@@ -135,6 +135,12 @@ pub struct Bookmark {
     /// Log the session to a file from the start (T11.4).
     #[serde(default, skip_serializing_if = "is_false")]
     pub log: bool,
+    /// The tab's title when opened from this bookmark (T11.8); None = the bookmark's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_title: Option<String>,
+    /// `#rrggbb`: a colour mark on the tab (T11.8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_color: Option<String>,
     /// Keys this version doesn't know (written by a newer climinal), kept as they are.
     #[serde(flatten)]
     pub extra: toml::Table,
@@ -169,6 +175,8 @@ impl Bookmark {
             forwards: Vec::new(),
             jump: None,
             log: false,
+            tab_title: None,
+            tab_color: None,
             extra: toml::Table::new(),
         }
     }
@@ -871,6 +879,8 @@ icon_color = "#5ec8ff"
 forwards = ["L 8080:localhost:80", "D 1080"]
 jump = "bastion, ops@10.0.0.1:2200"
 log = true
+tab_title = "prod web"
+tab_color = "#e5484d"
 added_by_a_newer_version = "kept"
 
 [[bookmark]]
@@ -909,6 +919,9 @@ start_dir = 'C:\work'
         assert_eq!(web.jump.as_deref(), Some("bastion, ops@10.0.0.1:2200"));
         assert_eq!(loaded[1].jump, None);
         assert!(web.log && !loaded[1].log);
+        assert_eq!(web.tab_title.as_deref(), Some("prod web"));
+        assert_eq!(web.tab_color.as_deref(), Some("#e5484d"));
+        assert_eq!((&loaded[1].tab_title, &loaded[1].tab_color), (&None, &None));
         assert_eq!(loaded[2].start_dir.as_deref(), Some(r"C:\work"));
         assert_eq!(
             secret_id(&web.id, Secret::Password),

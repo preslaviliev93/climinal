@@ -597,14 +597,27 @@ impl App {
             }
         }
         // Opening can fail (a shell that doesn't start).
-        if let Some((tab, pane_id)) = self.placed.take()
-            && let Some(pane) = self.pane_mut(tab, pane_id)
-        {
-            pane.name = Some(b.name.clone());
-            pane.bookmark = Some(b.id.clone());
-            // Typing the hook into a tmux shell could land in a running program; tmux keeps
-            // OSC 7 to itself anyway.
-            pane.follow_cwd = b.kind == BookmarkKind::Ssh && b.follow_cwd && !b.persistent_shell;
+        if let Some((tab, pane_id)) = self.placed.take() {
+            if let Some(pane) = self.pane_mut(tab, pane_id) {
+                pane.name = Some(b.name.clone());
+                pane.bookmark = Some(b.id.clone());
+                // Typing the hook into a tmux shell could land in a running program; tmux
+                // keeps OSC 7 to itself anyway.
+                pane.follow_cwd =
+                    b.kind == BookmarkKind::Ssh && b.follow_cwd && !b.persistent_shell;
+            }
+            // The bookmark's own tab title (T11.8), for a tab opened by it.
+            let title = b
+                .tab_title
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty());
+            if let Some(title) = title
+                && matches!(at, Place::Tab(_))
+                && let Some(i) = self.workspace.index_of(tab)
+            {
+                self.workspace.tabs_mut()[i].custom_title = Some(title.to_owned());
+            }
             if b.log {
                 self.toggle_log(ctx, tab, pane_id);
             }

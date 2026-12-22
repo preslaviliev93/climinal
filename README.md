@@ -56,6 +56,11 @@ into one window, and leaves the rest out.
   snippet and settings page, found by fuzzy typing and run with Enter.
 - **Update check**, only if you say yes: once a day climinal asks GitHub where its latest
   release is and shows a mark when there is a newer one. Nothing else is sent.
+- **Tab title and colour per bookmark**: a bookmark can name its tab and mark it with a colour.
+- **Open again**: the same session once more, from a tab's menu or a pane's header.
+- **Tray icon** (optional): a notification area icon whose menu opens any bookmark or a shell.
+- **Drop to upload**: drag files from Explorer onto an SSH tab and they upload to its folder.
+- **Copy with colours**: the selection as HTML for Word, Outlook or Teams, plain text alongside.
 - Selection, copy on select, right-click paste, clickable links, configurable scrollback.
 - Nine colour schemes (Solarized, Gruvbox, Dracula, Nord, One Dark, Tokyo Night and more), your
   own schemes from TOML (Alacritty theme files work as they are), any installed monospaced font.

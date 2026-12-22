@@ -421,6 +421,39 @@ impl App {
             })
     }
 
+    /// Files dragged onto an SSH tab's terminal upload to the session's folder (T11.8): the
+    /// file panel opens (it does the listing and the transfer) and the files queue for the
+    /// first folder it lists. While the panel shows it takes the drop itself.
+    pub(super) fn drop_to_upload(&mut self, ui: &egui::Ui, term: Rect, theme: &Theme) {
+        if self.file_panel_shown() {
+            return;
+        }
+        let Some(pane) = self.workspace.active().map(|t| t.pane()) else {
+            return;
+        };
+        if !matches!(pane.origin, Origin::Ssh(_)) || pane.dormant.is_some() {
+            return;
+        }
+        let (hovering, dropped) = ui.ctx().input(|i| {
+            (
+                !i.raw.hovered_files.is_empty(),
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .map(|f| f.path().to_path_buf())
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .collect::<Vec<_>>(),
+            )
+        });
+        if hovering {
+            drop_hint(ui, term, Some("this session's folder"), theme);
+        }
+        if !dropped.is_empty() {
+            self.files.launch_uploads.extend(dropped);
+            self.show_file_panel = true;
+        }
+    }
+
     /// Draws the file panel into `rect` (its glass is drawn already) and runs what the user
     /// asked of it.
     pub(super) fn file_panel(&mut self, ui: &mut egui::Ui, rect: Rect, theme: &Theme) {
