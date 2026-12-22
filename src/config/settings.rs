@@ -61,6 +61,9 @@ pub struct Settings {
     /// Where session logs go (T11.4); empty = `Documents\climinal logs`.
     #[serde(default)]
     pub log_dir: String,
+    /// Look for a newer release once a day (T11.6). `None`: never asked yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_check: Option<bool>,
     /// The program remote files are edited in: a command line, `{file}` standing for the file
     /// (else it goes last). Empty: Windows' app for the file's type, Notepad when it has none.
     pub editor: String,
@@ -165,6 +168,7 @@ impl Default for Settings {
             restore_connect_remote: true,
             osc52_clipboard: false,
             log_dir: String::new(),
+            update_check: None,
             editor: String::new(),
             file_transfer: crate::config::bookmarks::Transfer::Auto,
             parallel_transfers: 2,

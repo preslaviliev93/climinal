@@ -94,6 +94,11 @@ impl Paths {
         self.config_dir.join("snippets.toml")
     }
 
+    /// What the last update check found (T11.6).
+    pub fn update_file(&self) -> PathBuf {
+        self.config_dir.join("update.toml")
+    }
+
     /// SSH host keys the user trusted (OpenSSH format), unless `known_hosts_file` is set.
     pub fn known_hosts_file(&self) -> PathBuf {
         self.config_dir.join("known_hosts")

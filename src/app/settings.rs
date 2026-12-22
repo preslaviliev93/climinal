@@ -502,6 +502,7 @@ impl App {
                     .vault
                     .as_ref()
                     .map(crate::vault::manager::VaultManager::status),
+                packaged: self.paths.as_ref().is_some_and(|p| p.packaged),
                 keymap_problems: &self.prefs.keymap_problems,
                 no_glass: self.prefs.no_glass,
                 font_error: self.prefs.font_error.as_deref(),

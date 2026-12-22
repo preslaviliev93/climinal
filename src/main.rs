@@ -12,6 +12,7 @@ mod terminal;
 mod transfer;
 mod transport;
 mod ui;
+mod update;
 mod vault;
 mod version;
 mod workspace;

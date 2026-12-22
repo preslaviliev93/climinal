@@ -10,6 +10,7 @@ mod panes;
 mod restore;
 mod settings;
 mod snippets;
+mod updates;
 pub use settings::wanted_backdrop;
 
 use std::path::PathBuf;
@@ -133,6 +134,8 @@ pub struct App {
     /// Command snippets (`snippets.toml`, T11.3) and their dialog while open.
     snippets: crate::config::snippets::Snippets,
     snippet_dialog: Option<crate::ui::snippets::SnippetsDialog>,
+    /// The update check (T11.6): its cache, the running request, the first-start question.
+    updates: updates::Updates,
     /// The command palette while open (T11.5).
     palette: Option<crate::ui::palette::Palette>,
     /// Key generation or import running in the background.
@@ -406,6 +409,20 @@ impl App {
             .map(|p| crate::config::snippets::Snippets::load(&p.snippets_file()))
             .unwrap_or_default();
         let prefs = settings::Prefs::new(transparent, keymap_problems.clone());
+        let update_cache = paths
+            .as_ref()
+            .map(|p| crate::update::Cache::load(&p.update_file()))
+            .unwrap_or_default();
+        // Asked once, at a normal start of an installed or portable copy (the Store updates its
+        // own); screenshot and test launches (--about, --settings, …) are not the moment.
+        let ask_updates = settings.update_check.is_none()
+            && paths.as_ref().is_some_and(|p| !p.packaged)
+            && !(launch.about
+                || launch.gallery
+                || launch.import
+                || launch.edit.is_some()
+                || launch.file_op.is_some()
+                || launch.settings.is_some());
         let mut app = Self {
             settings,
             prefs,
@@ -437,6 +454,7 @@ impl App {
             tunnel_manager: None,
             snippets,
             snippet_dialog: None,
+            updates: updates::Updates::new(update_cache, ask_updates),
             palette: None,
             key_job: None,
             questions: Default::default(),
@@ -724,6 +742,7 @@ impl App {
                         .collect()
                 })
                 .unwrap_or_default();
+            let update = self.update_notice();
             start_page::show(
                 ui,
                 rect,
@@ -735,6 +754,7 @@ impl App {
                     recent: &self.recent.entries,
                     error: self.quick_connect_error.as_ref(),
                     icons: &self.icons,
+                    update: update.as_ref(),
                 },
             )
         };
@@ -751,6 +771,7 @@ impl App {
                     }
                 }
                 StartAction::Shell(id) => self.open_shell_by_id(&ctx, &id),
+                StartAction::OpenUrl(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
                 StartAction::Bookmark(id) => {
                     if let Some(b) = self.bookmark(&id) {
                         self.connect_bookmark(&ctx, &b, Place::NEW_TAB);
@@ -998,6 +1019,10 @@ impl App {
             return;
         }
         let backdrop = self.backdrop.label();
+        let packaged = self.packaged();
+        let update = self.update_status();
+        let checking = matches!(update, Some(updates::UpdateStatus::Checking));
+        let mut check = false;
         let mut clicked = dialog::Actions::default();
         let shown = Dialog::new("about", format!("climinal {}", version::VERSION), theme)
             .width(380.0)
@@ -1026,6 +1051,26 @@ impl App {
                                 ui.end_row();
                             }
                         });
+                    if let Some(status) = &update {
+                        ui.add_space(10.0);
+                        match status {
+                            updates::UpdateStatus::Checking => {
+                                dialog::note(ui, "Checking for updates…", theme);
+                            }
+                            updates::UpdateStatus::UpToDate => {
+                                dialog::note(ui, "This is the latest version.", theme);
+                            }
+                            updates::UpdateStatus::Newer(r) => {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(format!("Version {} is available.", r.version));
+                                    ui.hyperlink_to("Open the release page", &r.url);
+                                });
+                            }
+                            updates::UpdateStatus::Failed(e) => {
+                                dialog::warning(ui, &format!("Could not check: {e}"), theme);
+                            }
+                        }
+                    }
                 }
                 Part::Footer => {
                     if dialog::button(
@@ -1040,9 +1085,25 @@ impl App {
                     {
                         ui.ctx().copy_text(version::long());
                     }
+                    if !packaged
+                        && dialog::button(
+                            ui,
+                            Some(egui_phosphor::regular::ARROW_CIRCLE_UP),
+                            "Check for updates",
+                            Kind::Normal,
+                            !checking,
+                            theme,
+                        )
+                        .clicked()
+                    {
+                        check = true;
+                    }
                     clicked = dialog::actions(ui, None, "Close", Kind::Primary, true, theme);
                 }
             });
+        if check {
+            self.check_updates_now(ctx);
+        }
         if clicked.primary || shown.close || shown.enter {
             self.show_about = false;
         }
@@ -2020,8 +2081,13 @@ impl App {
         self.app_menu(ui, bar_middle, &theme);
         let lock_shown = self.vault_indicator(ui, bar_middle, &theme);
         self.multi_exec_button(ui, bar_middle, lock_shown, &theme);
+        let update_shown = self.update_button(ui, bar_middle, lock_shown, &theme);
         // Tabs fill the bar up to the menu, leaving some empty bar to drag the window by.
-        let reserved = 44.0 + 56.0 + 32.0 + if lock_shown { 32.0 } else { 0.0 };
+        let reserved = 44.0
+            + 56.0
+            + 32.0
+            + if lock_shown { 32.0 } else { 0.0 }
+            + if update_shown { 32.0 } else { 0.0 };
         let tab_area = Rect::from_min_max(
             bar_middle.min,
             Pos2::new(bar_middle.right() - reserved, bar_middle.bottom()),
@@ -2043,7 +2109,9 @@ impl App {
         self.tunnel_dialog(&ctx, &theme);
         self.snippets_dialog(&ctx, &theme);
         self.palette_dialog(&ctx, &theme);
+        self.update_ask_dialog(&ctx, &theme);
         self.vault_dialog(&ctx, &theme);
+        self.updates_tick(&ctx);
         self.transfers_tick(&ctx, &theme);
         self.edits_tick(&ctx);
 

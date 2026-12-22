@@ -108,6 +108,8 @@ pub struct Context<'a> {
     pub fonts: Option<&'a [String]>,
     /// None: no vault (no config folder).
     pub vault: Option<VaultStatus>,
+    /// The Store copy: the Store updates it, so no update check is offered.
+    pub packaged: bool,
     /// What's wrong with the keyboard shortcuts.
     pub keymap_problems: &'a [String],
     /// Why the window can't be glass, if it can't (old Windows, remote desktop…).
@@ -615,6 +617,18 @@ fn page(
                 "When there is nothing to reopen: the start page (shells, favourites, recent) instead of the default shell.",
                 theme,
             );
+            if !c.packaged {
+                let mut on = s.update_check == Some(true);
+                if dialog::toggle_row(
+                    ui,
+                    &mut on,
+                    "Check for updates once a day",
+                    "Asks GitHub where the latest release is; a newer one shows in the title bar and on the start page. Nothing else is sent.",
+                    theme,
+                ) {
+                    s.update_check = Some(on);
+                }
+            }
 
             dialog::section(ui, "Session logs", theme);
             dialog::labeled(ui, "Folder", theme, |ui| {
@@ -932,6 +946,7 @@ mod tests {
             shells: &[],
             fonts,
             vault: Some(VaultStatus::Absent),
+            packaged: false,
             keymap_problems: &[],
             no_glass: None,
             font_error: None,

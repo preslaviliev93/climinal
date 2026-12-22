@@ -11,6 +11,7 @@ use super::theme::{Theme, parse_hex};
 use crate::config::bookmarks::{Bookmark, BookmarkKind};
 use crate::config::recent::{self, RecentEntry};
 use crate::transport::shells::ShellProfile;
+use crate::update::Release;
 use crate::workspace;
 
 /// What the page needs from the app each frame.
@@ -22,6 +23,8 @@ pub struct StartInputs<'a> {
     /// Why the last quick connect failed, with what was typed then.
     pub error: Option<&'a (String, String)>,
     pub icons: &'a IconCache,
+    /// A newer release to tell about (T11.6).
+    pub update: Option<&'a Release>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +37,8 @@ pub enum StartAction {
     Bookmark(String),
     /// Open the recent entry (an index into `recent`).
     Recent(usize),
+    /// Open this page in the browser (the release notes of an update).
+    OpenUrl(String),
 }
 
 /// The page's own state: the quick connect field.
@@ -83,6 +88,10 @@ pub fn show(
                 title(ui, theme);
                 ui.add_space(12.0);
                 quick_connect(ui, id, theme, state, inputs.error, &mut actions);
+                if let Some(release) = inputs.update {
+                    ui.add_space(12.0);
+                    update_row(ui, theme, release, &mut actions);
+                }
                 ui.add_space(20.0);
 
                 glass::section_label(ui, "New local shell", theme);
@@ -187,6 +196,36 @@ fn title(ui: &mut egui::Ui, theme: &Theme) {
         egui::FontId::proportional(theme.size.title + 6.0),
         theme.text.color(),
     );
+}
+
+/// "climinal 1.2.0 is available" with a button to the release page.
+fn update_row(ui: &mut egui::Ui, theme: &Theme, release: &Release, actions: &mut Vec<StartAction>) {
+    let accent = theme.accent_fg();
+    egui::Frame::new()
+        .fill(accent.gamma_multiply(0.12))
+        .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.35)))
+        .corner_radius(theme.widget_radius())
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(egui_phosphor::regular::ARROW_CIRCLE_UP)
+                        .size(theme.size.icon)
+                        .color(accent),
+                );
+                ui.label(
+                    egui::RichText::new(format!("climinal {} is available", release.version))
+                        .font(theme.body_font())
+                        .color(theme.text.color()),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if glass::button(ui, None, "See what's new", theme).clicked() {
+                        actions.push(StartAction::OpenUrl(release.url.clone()));
+                    }
+                });
+            });
+        });
 }
 
 fn empty(ui: &mut egui::Ui, text: &str, theme: &Theme) {
@@ -447,6 +486,7 @@ mod tests {
         recent: Vec<RecentEntry>,
         icons: IconCache,
         error: Option<(String, String)>,
+        update: Option<Release>,
     }
 
     impl Fixture {
@@ -468,6 +508,7 @@ mod tests {
                 recent: vec![RecentEntry::ssh("root", "build.lan", 2222)],
                 icons: IconCache::new(None),
                 error: None,
+                update: None,
             }
         }
 
@@ -478,6 +519,7 @@ mod tests {
                 recent: &self.recent,
                 error: self.error.as_ref(),
                 icons: &self.icons,
+                update: self.update.as_ref(),
             }
         }
     }
@@ -507,6 +549,38 @@ mod tests {
         assert!(
             texts.iter().any(|(t, _)| t == "just now"),
             "a recent row says when"
+        );
+    }
+
+    #[test]
+    fn a_newer_release_shows_a_row_that_opens_its_page_and_none_shows_nothing() {
+        let ctx = egui::Context::default();
+        crate::ui::motion::set_off(&ctx, true);
+        let mut f = Fixture::new();
+        let mut state = StartPage::default();
+        let (_, texts) = frame(&ctx, &mut state, f.inputs(), Vec::new());
+        assert!(
+            !texts.iter().any(|(t, _)| t.contains("is available")),
+            "nothing to tell: {texts:?}"
+        );
+        f.update = Some(Release {
+            version: "1.2.0".into(),
+            url: "https://example.com/releases/tag/v1.2.0".into(),
+        });
+        let (_, texts) = frame(&ctx, &mut state, f.inputs(), Vec::new());
+        let at = find(&texts, "See what's new");
+        assert!(
+            texts
+                .iter()
+                .any(|(t, _)| t == "climinal 1.2.0 is available"),
+            "{texts:?}"
+        );
+        let (actions, _) = frame(&ctx, &mut state, f.inputs(), click(at));
+        assert_eq!(
+            actions,
+            vec![StartAction::OpenUrl(
+                "https://example.com/releases/tag/v1.2.0".into()
+            )]
         );
     }
 

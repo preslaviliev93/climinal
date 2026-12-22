@@ -54,6 +54,8 @@ into one window, and leaves the rest out.
   for a bookmark, named after the session in a folder of your choice.
 - **Command palette** (Ctrl+Shift+P): every action with its shortcut, every bookmark, shell,
   snippet and settings page, found by fuzzy typing and run with Enter.
+- **Update check**, only if you say yes: once a day climinal asks GitHub where its latest
+  release is and shows a mark when there is a newer one. Nothing else is sent.
 - Selection, copy on select, right-click paste, clickable links, configurable scrollback.
 - Nine colour schemes (Solarized, Gruvbox, Dracula, Nord, One Dark, Tokyo Night and more), your
   own schemes from TOML (Alacritty theme files work as they are), any installed monospaced font.
