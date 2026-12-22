@@ -17,6 +17,7 @@
 #![allow(dead_code)] // the app starts using the vault with the master-password dialogs (T3.8)
 
 mod dpapi;
+pub mod hello;
 pub mod manager;
 #[cfg(test)]
 mod memscan;
@@ -87,6 +88,8 @@ pub enum VaultError {
     WeakKdf(KdfParams),
     #[error("{0}")]
     Io(String),
+    #[error("{0}")]
+    Hello(#[from] hello::HelloError),
 }
 
 /// Argon2id cost: memory in KiB, passes, lanes.
@@ -227,6 +230,21 @@ impl Vault {
 
     /// Unlocks the vault at `path`.
     pub fn open(path: &Path, seal: Seal, password: &str) -> Result<Self, VaultError> {
+        Self::open_with(path, seal, Unlock::Password(password))
+    }
+
+    /// Unlocks the vault at `path` with its data key, as Windows Hello hands it back
+    /// ([`hello`]). A wrong key fails like a wrong password.
+    pub fn open_with_dek(path: &Path, seal: Seal, dek: &[u8; KEY_LEN]) -> Result<Self, VaultError> {
+        Self::open_with(path, seal, Unlock::Dek(dek))
+    }
+
+    /// The data key, for Windows Hello to wrap.
+    pub(crate) fn dek(&self) -> &[u8; KEY_LEN] {
+        &self.dek
+    }
+
+    fn open_with(path: &Path, seal: Seal, unlock: Unlock<'_>) -> Result<Self, VaultError> {
         let file = read_file(path)?;
         let (header, dek, secrets) = match seal {
             Seal::Dpapi => {
@@ -241,14 +259,14 @@ impl Vault {
                     tracing::debug!("vault seal didn't open: {e}");
                     VaultError::CouldNotUnlock
                 })?;
-                let opened = decrypt(&record, password)?;
+                let opened = decrypt(&record, unlock)?;
                 // DPAPI leaves parts of its blob unauthenticated; the tag covers every byte.
                 seal_mac(&opened.1, sealed)
                     .verify_slice(tag)
                     .map_err(|_| VaultError::CouldNotUnlock)?;
                 opened
             }
-            Seal::None => decrypt(&file, password)?,
+            Seal::None => decrypt(&file, unlock)?,
         };
         Ok(Self {
             path: path.to_path_buf(),
@@ -266,7 +284,7 @@ impl Vault {
         dest: &Path,
         seal: Seal,
     ) -> Result<Self, VaultError> {
-        let mut vault = Self::open(backup, Seal::None, password)?;
+        let mut vault = Self::open_with(backup, Seal::None, Unlock::Password(password))?;
         vault.path = dest.to_path_buf();
         vault.seal = seal;
         vault.save()?;
@@ -535,8 +553,15 @@ type Opened = (
     BTreeMap<String, Zeroizing<String>>,
 );
 
+/// What opens the data key: the master password (layer 1) or the key itself (Windows Hello).
+#[derive(Clone, Copy)]
+enum Unlock<'a> {
+    Password(&'a str),
+    Dek(&'a [u8; KEY_LEN]),
+}
+
 /// Checks and decrypts a record. Every failure is [`VaultError::CouldNotUnlock`].
-fn decrypt(record: &[u8], password: &str) -> Result<Opened, VaultError> {
+fn decrypt(record: &[u8], unlock: Unlock<'_>) -> Result<Opened, VaultError> {
     const FAIL: VaultError = VaultError::CouldNotUnlock;
     if record.len() < HEADER_LEN + 2 * TAG_LEN || &record[0..4] != MAGIC {
         return Err(FAIL);
@@ -576,8 +601,12 @@ fn decrypt(record: &[u8], password: &str) -> Result<Opened, VaultError> {
         .try_into()
         .map_err(|_| FAIL)?;
 
-    // Layer 1: the password unwraps the DEK.
-    let dek = unwrap_dek(&key, password).ok_or(FAIL)?;
+    // Layer 1: the password unwraps the DEK (Hello brings the DEK itself; the body's
+    // authentication tags are what prove it right).
+    let dek = match unlock {
+        Unlock::Password(password) => unwrap_dek(&key, password).ok_or(FAIL)?,
+        Unlock::Dek(dek) => Zeroizing::new(*dek),
+    };
 
     // Layer 2: the cascade, outer layer first.
     let (aes, xchacha) = body_ciphers(&dek);

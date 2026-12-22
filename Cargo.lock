@@ -818,6 +818,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "window-vibrancy",
+ "windows",
  "windows-sys 0.101.0",
  "winresource",
  "zeroize",

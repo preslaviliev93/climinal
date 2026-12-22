@@ -115,6 +115,8 @@ into one window, and leaves the rest out.
   Argon2id key derivation and AES-256-GCM inside XChaCha20-Poly1305. Installed copies add Windows
   DPAPI on top, so the file is useless on another account or PC; the portable version leaves that
   layer out so the vault can travel with it.
+- Windows Hello (face, fingerprint or PIN) can unlock the vault once you turn it on: the vault's key
+  is wrapped for this PC's Hello key, the master password keeps working and stays the recovery path.
 - Secrets are never written to settings files or logs, and the vault locks itself after a period
   of inactivity and when Windows locks.
 - Unencrypted Telnet sessions are clearly marked.
@@ -243,7 +245,7 @@ Building the installer needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6
 | Window and UI | `eframe` / `egui` (OpenGL), `window-vibrancy` |
 | Terminal | `alacritty_terminal`, `portable-pty`, Windows Terminal's ConPTY host |
 | SSH and SFTP | `russh`, `russh-sftp`, with SCP and Telnet implemented in climinal |
-| Vault | `argon2`, `aes-gcm`, `chacha20poly1305`, Windows DPAPI |
+| Vault | `argon2`, `aes-gcm`, `chacha20poly1305`, Windows DPAPI, Windows Hello |
 | Async | `tokio`, on background threads so the UI never waits on the network |
 
 ## Project status

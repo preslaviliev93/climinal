@@ -108,6 +108,8 @@ pub struct Context<'a> {
     pub fonts: Option<&'a [String]>,
     /// None: no vault (no config folder).
     pub vault: Option<VaultStatus>,
+    /// (Windows Hello is set up on this PC, it is set up for this vault) (T11.7).
+    pub hello: (bool, bool),
     /// The Store copy: the Store updates it, so no update check is offered.
     pub packaged: bool,
     /// What's wrong with the keyboard shortcuts.
@@ -132,6 +134,9 @@ pub enum VaultRequest {
     Export,
     Import,
     Reset,
+    /// Windows Hello may unlock the vault from now on.
+    EnableHello,
+    DisableHello,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -712,6 +717,11 @@ fn page(
             dialog::section(ui, "Saved passwords", theme);
             request = vault_buttons(ui, c.vault, theme);
 
+            if let Some(status) = c.vault.filter(|s| *s != VaultStatus::Absent) {
+                dialog::section(ui, "Windows Hello", theme);
+                request = hello_row(ui, status, c.hello, theme).or(request);
+            }
+
             dialog::section(ui, "Lock the vault", theme);
             dialog::labeled(ui, "After this long without input", theme, |ui| {
                 ui.add(
@@ -867,6 +877,42 @@ fn vault_buttons(
     picked
 }
 
+/// The "Unlock with Windows Hello" switch: usable while the vault is unlocked (the master
+/// password was just proven), read-only otherwise.
+fn hello_row(
+    ui: &mut egui::Ui,
+    status: VaultStatus,
+    (supported, enrolled): (bool, bool),
+    theme: &Theme,
+) -> Option<VaultRequest> {
+    if !supported {
+        dialog::note(
+            ui,
+            "Windows Hello is not set up on this PC (Settings → Accounts → Sign-in options).",
+            theme,
+        );
+        return None;
+    }
+    let mut on = enrolled;
+    let detail = if status == VaultStatus::Unlocked {
+        "Face, fingerprint or PIN instead of the master password. The password keeps working \
+         and is what the vault's own settings ask for."
+    } else {
+        "Unlock saved passwords with the master password to change this."
+    };
+    let mut picked = None;
+    ui.add_enabled_ui(status == VaultStatus::Unlocked, |ui| {
+        if dialog::toggle_row(ui, &mut on, "Unlock with Windows Hello", detail, theme) {
+            picked = Some(if on {
+                VaultRequest::EnableHello
+            } else {
+                VaultRequest::DisableHello
+            });
+        }
+    });
+    picked
+}
+
 /// "new_tab" → "New tab", "toggle_multi_exec" → "Toggle MultiExec".
 pub fn action_label(name: &str) -> String {
     let text = name
@@ -946,6 +992,7 @@ mod tests {
             shells: &[],
             fonts,
             vault: Some(VaultStatus::Absent),
+            hello: (false, false),
             packaged: false,
             keymap_problems: &[],
             no_glass: None,

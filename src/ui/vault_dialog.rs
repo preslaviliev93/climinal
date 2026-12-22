@@ -31,6 +31,8 @@ pub enum VaultDialog {
         password: Zeroizing<String>,
         error: Option<String>,
         focused: bool,
+        /// Windows Hello was prompted once when the dialog opened (T11.7).
+        hello_tried: bool,
     },
     Change {
         current: Zeroizing<String>,
@@ -67,6 +69,7 @@ impl VaultDialog {
             password: field(),
             error: None,
             focused: false,
+            hello_tried: false,
         }
     }
 
@@ -99,6 +102,11 @@ impl VaultDialog {
             Self::Import { .. } => Some(Job::Import),
             Self::Reset { .. } => None,
         }
+    }
+
+    /// Whether a finished `job` is this dialog's (the unlock dialog also waits for Hello).
+    pub fn waits_for(&self, job: Job) -> bool {
+        self.job() == Some(job) || (matches!(self, Self::Unlock { .. }) && job == Job::UnlockHello)
     }
 
     /// Only makes sense while the vault is unlocked.
@@ -138,7 +146,17 @@ pub fn show(
     vault: &mut VaultManager,
     theme: &Theme,
 ) -> Outcome {
-    let busy = vault.busy().is_some_and(|j| Some(j) == dialog.job());
+    // Hello is prompted as the unlock dialog opens; the password field stays for a cancel.
+    if let VaultDialog::Unlock { hello_tried, .. } = dialog
+        && !*hello_tried
+        && vault.hello_enrolled()
+        && vault.busy().is_none()
+    {
+        *hello_tried = true;
+        vault.unlock_with_hello();
+    }
+    let busy = vault.busy().is_some_and(|j| dialog.waits_for(j));
+    let hello_busy = vault.busy() == Some(Job::UnlockHello);
     let retry_in = vault.retry_in(Instant::now());
     if let Some(wait) = retry_in {
         ctx.request_repaint_after(wait.min(std::time::Duration::from_millis(250)));
@@ -149,6 +167,11 @@ pub fn show(
             "Create a master password",
             "Create vault",
             "Setting up encryption for this PC…",
+        ),
+        VaultDialog::Unlock { .. } if hello_busy => (
+            "Unlock saved passwords",
+            "Unlock",
+            "Waiting for Windows Hello…",
         ),
         VaultDialog::Unlock { .. } => ("Unlock saved passwords", "Unlock", "Unlocking…"),
         VaultDialog::Change { .. } => (
@@ -250,7 +273,7 @@ pub fn show(
 fn body(
     ui: &mut egui::Ui,
     dialog: &mut VaultDialog,
-    vault: &VaultManager,
+    vault: &mut VaultManager,
     busy: bool,
     retry_in: Option<std::time::Duration>,
     theme: &Theme,
@@ -294,7 +317,31 @@ fn body(
             password,
             error,
             focused,
+            ..
         } => {
+            if vault.hello_enrolled() {
+                ui.horizontal(|ui| {
+                    if dialog::button(
+                        ui,
+                        Some(egui_phosphor::regular::FINGERPRINT),
+                        "Unlock with Windows Hello",
+                        Kind::Normal,
+                        !busy,
+                        theme,
+                    )
+                    .clicked()
+                    {
+                        *error = None;
+                        vault.unlock_with_hello();
+                    }
+                });
+                dialog::note(
+                    ui,
+                    "Face, fingerprint or PIN; or the master password:",
+                    theme,
+                );
+                ui.add_space(4.0);
+            }
             dialog::labeled(ui, "Master password", theme, |ui| {
                 secret_field(ui, password, !busy, focused)
             });

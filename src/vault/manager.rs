@@ -2,11 +2,12 @@
 //! background thread so the UI never waits. Also the unlock back-off and the idle auto-lock.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
+use super::hello::{self, Signer, WindowsHello};
 use super::{KdfParams, Seal, Vault, VaultError};
 
 /// How long one unlock should take on this PC when a vault is created.
@@ -31,6 +32,10 @@ pub enum Job {
     Import,
     /// Writing the vault after a change (the vault stays usable meanwhile).
     Save,
+    /// Unlocking with Windows Hello (T11.7): the prompt, then the open.
+    UnlockHello,
+    /// Setting Windows Hello up for the vault (the vault stays usable meanwhile).
+    EnableHello,
 }
 
 /// A finished job, for the UI to react to (close the dialog, or show the error in it).
@@ -46,6 +51,8 @@ enum Outcome {
     /// Change password: the vault comes back either way.
     Changed(Box<Vault>, Result<(), VaultError>),
     Saved(Result<(), VaultError>),
+    /// Enable Hello.
+    Hello(Result<(), VaultError>),
 }
 
 pub struct VaultManager {
@@ -63,6 +70,12 @@ pub struct VaultManager {
     last_activity: Instant,
     idle_timeout: Option<Duration>,
     repaint: Option<eframe::egui::Context>,
+    /// Windows Hello (or a stand-in under test).
+    hello: Arc<dyn Signer>,
+    /// Whether Hello is set up on this PC; asked once, on a thread, at start.
+    hello_support: Arc<OnceLock<bool>>,
+    /// `vault.hello` exists: Hello can unlock this vault.
+    hello_file: bool,
     /// Test hook: KDF settings for new vaults instead of calibrating.
     #[cfg(test)]
     fixed_kdf: Option<KdfParams>,
@@ -71,6 +84,19 @@ pub struct VaultManager {
 impl VaultManager {
     pub fn new(path: PathBuf, seal: Seal) -> Self {
         let exists = path.is_file();
+        let hello_file = hello::path_for(&path).is_file();
+        let hello: Arc<dyn Signer> = Arc::new(WindowsHello);
+        let hello_support = Arc::new(OnceLock::new());
+        // Asking Windows takes a WinRT call: not on the UI thread.
+        let (signer, support) = (Arc::clone(&hello), Arc::clone(&hello_support));
+        let probe = std::thread::Builder::new()
+            .name("hello probe".into())
+            .spawn(move || {
+                let _ = support.set(signer.available());
+            });
+        if let Err(e) = probe {
+            tracing::debug!("cannot ask about Windows Hello: {e}");
+        }
         Self {
             path,
             seal,
@@ -84,9 +110,74 @@ impl VaultManager {
             last_activity: Instant::now(),
             idle_timeout: None,
             repaint: None,
+            hello,
+            hello_support,
+            hello_file,
             #[cfg(test)]
             fixed_kdf: None,
         }
+    }
+
+    /// Stands in for Windows Hello (tests).
+    #[cfg(test)]
+    pub fn set_signer(&mut self, signer: Arc<dyn Signer>) {
+        self.hello_support = Arc::new(OnceLock::from(signer.available()));
+        self.hello = signer;
+    }
+
+    /// Windows Hello is set up on this PC (`false` until the probe answered).
+    pub fn hello_supported(&self) -> bool {
+        self.hello_support.get().copied().unwrap_or(false)
+    }
+
+    /// Windows Hello can unlock this vault (`vault.hello` exists).
+    pub fn hello_enrolled(&self) -> bool {
+        self.hello_file
+    }
+
+    fn hello_path(&self) -> PathBuf {
+        hello::path_for(&self.path)
+    }
+
+    /// Unlocks through the Windows Hello prompt. Not held back by the password back-off:
+    /// nothing can be guessed this way.
+    pub fn unlock_with_hello(&mut self) {
+        if !self.hello_file {
+            return;
+        }
+        let (path, seal, file) = (self.path.clone(), self.seal, self.hello_path());
+        let signer = Arc::clone(&self.hello);
+        self.start(Job::UnlockHello, move || {
+            let opened = hello::unwrap(&file, signer.as_ref())
+                .map_err(VaultError::from)
+                .and_then(|dek| Vault::open_with_dek(&path, seal, &dek));
+            Outcome::Opened(opened)
+        });
+    }
+
+    /// Lets Windows Hello unlock this vault from now on (asks Hello once, now). The vault must
+    /// be unlocked: that is what proves the master password was known.
+    pub fn enable_hello(&mut self) {
+        if self.job.is_some() {
+            return;
+        }
+        let Some(vault) = &self.vault else {
+            return;
+        };
+        let dek = Zeroizing::new(*vault.dek());
+        let file = self.hello_path();
+        let signer = Arc::clone(&self.hello);
+        self.start(Job::EnableHello, move || {
+            Outcome::Hello(hello::enrol(&file, &dek, signer.as_ref()).map_err(VaultError::from))
+        });
+    }
+
+    /// Windows Hello no longer unlocks this vault (`vault.hello` is deleted).
+    pub fn disable_hello(&mut self) -> Result<(), VaultError> {
+        hello::forget(&self.hello_path())
+            .map_err(|e| VaultError::Io(format!("Cannot remove vault.hello: {e}")))?;
+        self.hello_file = false;
+        Ok(())
     }
 
     /// Repaint this context when a job finishes.
@@ -235,6 +326,10 @@ impl VaultManager {
         self.pending_save = None;
         let (path, seal) = (self.path.clone(), self.seal);
         self.lock();
+        // The backup has its own data key: Hello's wrapped copy of the old one is no use.
+        if let Err(e) = self.disable_hello() {
+            tracing::warn!("{e}");
+        }
         self.start(Job::Import, move || {
             Outcome::Opened(Vault::import_backup(&backup, &password, &path, seal))
         });
@@ -280,7 +375,11 @@ impl VaultManager {
         }
         self.pending_save = None;
         self.vault = None;
-        for file in [self.path.clone(), super::backup_path(&self.path)] {
+        for file in [
+            self.path.clone(),
+            super::backup_path(&self.path),
+            self.hello_path(),
+        ] {
             match std::fs::remove_file(&file) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -293,6 +392,7 @@ impl VaultManager {
             }
         }
         self.exists = false;
+        self.hello_file = false;
         self.failures = 0;
         self.retry_at = None;
         tracing::info!("vault reset");
@@ -349,6 +449,12 @@ impl VaultManager {
                 result
             }
             Outcome::Saved(result) => result,
+            Outcome::Hello(result) => {
+                if result.is_ok() {
+                    self.hello_file = true;
+                }
+                result
+            }
         };
         if let Some(bytes) = self.pending_save.take() {
             self.start_save(bytes);
@@ -356,7 +462,7 @@ impl VaultManager {
         self.last_activity = Instant::now();
         Some(match result {
             Ok(()) => {
-                if job == Job::Unlock {
+                if matches!(job, Job::Unlock | Job::UnlockHello) {
                     self.failures = 0;
                     self.retry_at = None;
                 }
@@ -419,6 +525,71 @@ mod tests {
         let mut m = VaultManager::new(dir.join("vault.bin"), Seal::Dpapi);
         m.fixed_kdf = Some(KDF);
         m
+    }
+
+    #[test]
+    fn windows_hello_unlocks_after_a_restart_and_cancelling_falls_back() {
+        use super::super::hello::{HelloError, testing::FakeHello};
+        let dir = tempfile::tempdir().unwrap();
+        let hello = Arc::new(FakeHello::device(1));
+        let mut m = manager(dir.path());
+        m.set_signer(hello.clone());
+        assert!(m.hello_supported());
+        assert!(!m.hello_enrolled());
+        m.create(pw("pw"));
+        assert!(matches!(wait(&mut m), Done::Ok(Job::Create)));
+        m.vault_mut().unwrap().put("a", pw("secret"));
+        m.save().unwrap();
+        assert!(matches!(wait(&mut m), Done::Ok(Job::Save)));
+        // Enabling asks Hello once; the vault stays unlocked meanwhile.
+        m.enable_hello();
+        assert_eq!(m.status(), Status::Unlocked);
+        assert!(matches!(wait(&mut m), Done::Ok(Job::EnableHello)));
+        assert!(m.hello_enrolled());
+        assert!(dir.path().join("vault.hello").is_file());
+        m.lock();
+        assert_eq!(m.status(), Status::Locked);
+
+        // "After a restart": a new manager over the same files.
+        let mut again = manager(dir.path());
+        again.set_signer(hello.clone());
+        assert!(again.hello_enrolled());
+        // Cancelling the prompt leaves the vault locked, with no back-off.
+        *hello.cancel.lock().unwrap() = true;
+        again.unlock_with_hello();
+        match wait(&mut again) {
+            Done::Failed(Job::UnlockHello, VaultError::Hello(HelloError::Cancelled)) => {}
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(again.status(), Status::Locked);
+        assert_eq!(again.retry_in(Instant::now()), None);
+        *hello.cancel.lock().unwrap() = false;
+        again.unlock_with_hello();
+        assert!(matches!(wait(&mut again), Done::Ok(Job::UnlockHello)));
+        assert_eq!(again.vault().unwrap().get("a"), Some("secret"));
+        // The password still works, and changing it keeps Hello working.
+        again.change_password(pw("pw"), pw("pw2"));
+        assert!(matches!(wait(&mut again), Done::Ok(Job::ChangePassword)));
+        again.lock();
+        again.unlock_with_hello();
+        assert!(matches!(wait(&mut again), Done::Ok(Job::UnlockHello)));
+
+        // Another PC: its Hello key gives nothing; the file alone is useless.
+        let mut other = manager(dir.path());
+        other.set_signer(Arc::new(FakeHello::device(2)));
+        other.unlock_with_hello();
+        match wait(&mut other) {
+            Done::Failed(Job::UnlockHello, VaultError::Hello(HelloError::CannotOpen)) => {}
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(other.status(), Status::Locked);
+
+        // Turning it off removes the file; a reset would too.
+        again.disable_hello().unwrap();
+        assert!(!again.hello_enrolled());
+        assert!(!dir.path().join("vault.hello").exists());
+        again.unlock_with_hello();
+        assert!(again.busy().is_none(), "nothing to unlock with");
     }
 
     #[test]

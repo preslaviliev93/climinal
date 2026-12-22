@@ -502,6 +502,7 @@ impl App {
                     .vault
                     .as_ref()
                     .map(crate::vault::manager::VaultManager::status),
+                hello: self.hello_state(),
                 packaged: self.paths.as_ref().is_some_and(|p| p.packaged),
                 keymap_problems: &self.prefs.keymap_problems,
                 no_glass: self.prefs.no_glass,
@@ -557,6 +558,8 @@ fn vault_action(request: VaultRequest) -> super::VaultAction {
         VaultRequest::Export => A::Export,
         VaultRequest::Import => A::Import,
         VaultRequest::Reset => A::Reset,
+        VaultRequest::EnableHello => A::EnableHello,
+        VaultRequest::DisableHello => A::DisableHello,
     }
 }
 

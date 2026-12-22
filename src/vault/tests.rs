@@ -70,6 +70,44 @@ fn round_trip() {
 }
 
 #[test]
+fn the_data_key_opens_the_vault_like_the_password_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = new_vault(dir.path(), Seal::Dpapi);
+    let dek = Zeroizing::new(*v.dek());
+    let path = v.path().to_path_buf();
+    drop(v);
+    let v = Vault::open_with_dek(&path, Seal::Dpapi, &dek).unwrap();
+    assert_eq!(v.get("bookmark/1/password"), Some(SECRET_A));
+    assert!(v.check_password(PASSWORD), "the password header is intact");
+    let mut wrong = *dek;
+    wrong[0] ^= 1;
+    assert_generic(
+        Vault::open_with_dek(&path, Seal::Dpapi, &wrong),
+        "wrong DEK",
+    );
+    // A password change keeps the data key: Hello's wrapped copy stays good.
+    let mut v = v;
+    v.change_password("another one", TEST_KDF).unwrap();
+    assert_eq!(
+        Vault::open_with_dek(&path, Seal::Dpapi, &dek)
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+/// Manual helper for screenshots: `CLIMINAL_MAKE_VAULT=<dir> cargo test --release -- --ignored
+/// make_a_vault_for_screenshots` writes a portable vault (master password "screenshot") there.
+#[test]
+#[ignore]
+fn make_a_vault_for_screenshots() {
+    let dir = std::path::PathBuf::from(std::env::var("CLIMINAL_MAKE_VAULT").expect("dir"));
+    let mut v = Vault::create(&dir.join("vault.bin"), Seal::None, "screenshot", TEST_KDF).unwrap();
+    v.put("bookmark/demo/password", secret("not-a-real-one"));
+    v.save().unwrap();
+}
+
+#[test]
 fn saves_use_fresh_nonces() {
     let dir = tempfile::tempdir().unwrap();
     let v = new_vault(dir.path(), Seal::None);

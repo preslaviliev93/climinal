@@ -43,6 +43,7 @@ use crate::ui::tabs::{self, ShellEntry, TabAction, TabView};
 use crate::ui::theme::{Theme, ThemeRegistry};
 use crate::ui::vault_dialog::{self, VaultDialog};
 use crate::ui::{gallery, glass, icon_set, titlebar};
+use crate::vault::hello::HelloError;
 use crate::vault::manager::{Done, Job, Status as VaultStatus, VaultManager};
 use crate::vault::{Seal, VaultError};
 use crate::version;
@@ -952,6 +953,7 @@ impl App {
                 vault_action = vault_menu(
                     ui,
                     self.vault.as_ref().map(VaultManager::status),
+                    self.hello_state(),
                     &self.keymap,
                 );
                 if ui.button("SSH keys…").clicked() {
@@ -2188,14 +2190,20 @@ enum VaultAction {
     Export,
     Import,
     Reset,
+    /// Windows Hello may unlock the vault from now on (asks Hello once).
+    EnableHello,
+    DisableHello,
 }
 
+/// `hello`: (Windows Hello is set up on this PC, it is set up for this vault).
 fn vault_menu(
     ui: &mut egui::Ui,
     status: Option<VaultStatus>,
+    hello: (bool, bool),
     keymap: &Keymap,
 ) -> Option<VaultAction> {
     let status = status?;
+    let (hello_supported, hello_enrolled) = hello;
     let mut picked = None;
     let mut item = |ui: &mut egui::Ui, label: &str, action: VaultAction| {
         if ui.button(label).clicked() {
@@ -2209,7 +2217,11 @@ fn vault_menu(
             item(ui, "Import a vault backup…", VaultAction::Import);
         }
         VaultStatus::Locked => {
-            item(ui, "Unlock…", VaultAction::Unlock);
+            if hello_enrolled {
+                item(ui, "Unlock with Windows Hello…", VaultAction::Unlock);
+            } else {
+                item(ui, "Unlock…", VaultAction::Unlock);
+            }
             item(ui, "Import a vault backup…", VaultAction::Import);
             item(ui, "Delete saved passwords…", VaultAction::Reset);
         }
@@ -2220,6 +2232,19 @@ fn vault_menu(
             };
             item(ui, &lock, VaultAction::Lock);
             item(ui, "Change master password…", VaultAction::ChangePassword);
+            if hello_supported && hello_enrolled {
+                item(
+                    ui,
+                    "Stop unlocking with Windows Hello",
+                    VaultAction::DisableHello,
+                );
+            } else if hello_supported {
+                item(
+                    ui,
+                    "Unlock with Windows Hello from now on…",
+                    VaultAction::EnableHello,
+                );
+            }
             item(ui, "Export a backup…", VaultAction::Export);
             item(ui, "Import a vault backup…", VaultAction::Import);
             item(ui, "Delete saved passwords…", VaultAction::Reset);
@@ -2239,7 +2264,28 @@ impl App {
             VaultAction::Export => self.pick_file(ctx, FilePick::ExportVault),
             VaultAction::Import => self.pick_file(ctx, FilePick::ImportVault),
             VaultAction::Reset => self.vault_dialog = Some(VaultDialog::Reset { error: None }),
+            VaultAction::EnableHello => {
+                if let Some(v) = self.vault.as_mut() {
+                    v.enable_hello();
+                }
+            }
+            VaultAction::DisableHello => {
+                match self.vault.as_mut().map(VaultManager::disable_hello) {
+                    Some(Ok(())) => {
+                        self.inform(ctx, "Windows Hello no longer unlocks saved passwords");
+                    }
+                    Some(Err(e)) => self.notify(ctx, e.to_string()),
+                    None => {}
+                }
+            }
         }
+    }
+
+    /// (Windows Hello is set up on this PC, it is set up for this vault).
+    pub(super) fn hello_state(&self) -> (bool, bool) {
+        self.vault.as_ref().map_or((false, false), |v| {
+            (v.hello_supported(), v.hello_enrolled())
+        })
     }
 
     /// Wipes the vault's key and secrets from memory. `why` ends the notice ("" or " (…)").
@@ -2310,14 +2356,17 @@ impl App {
     }
 
     fn vault_done(&mut self, ctx: &egui::Context, done: Done) {
-        let ours = |d: &VaultDialog, job: Job| d.job() == Some(job);
+        let ours = |d: &VaultDialog, job: Job| d.waits_for(job);
         match done {
             Done::Ok(Job::Save) => {}
             Done::Ok(job) => {
                 if job == Job::Import {
                     self.keys.vault_changed();
                 }
-                if matches!(job, Job::Create | Job::Unlock | Job::Import) {
+                if matches!(
+                    job,
+                    Job::Create | Job::Unlock | Job::UnlockHello | Job::Import
+                ) {
                     self.vault_opened(ctx);
                 }
                 if self.vault_dialog.as_ref().is_some_and(|d| ours(d, job)) {
@@ -2330,6 +2379,8 @@ impl App {
                         Job::Unlock => "Saved passwords unlocked",
                         Job::ChangePassword => "Master password changed",
                         Job::Import => "Vault backup imported",
+                        Job::UnlockHello => "Saved passwords unlocked with Windows Hello",
+                        Job::EnableHello => "Windows Hello can now unlock saved passwords",
                         Job::Save => "",
                     },
                 );
@@ -2338,6 +2389,15 @@ impl App {
                 let msg = match (job, &e) {
                     (Job::ChangePassword, VaultError::CouldNotUnlock) => {
                         "The current master password is wrong.".to_owned()
+                    }
+                    (Job::UnlockHello, VaultError::Hello(HelloError::Cancelled)) => {
+                        "Windows Hello was cancelled: type the master password, or try again."
+                            .to_owned()
+                    }
+                    (Job::UnlockHello, VaultError::CouldNotUnlock) => {
+                        "Windows Hello's key does not open this vault any more; use the master \
+                         password and set Hello up again."
+                            .to_owned()
                     }
                     (Job::Save, e) => format!("Cannot save the vault: {e}"),
                     (Job::Import, VaultError::CouldNotUnlock) => {
