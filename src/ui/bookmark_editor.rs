@@ -721,6 +721,13 @@ fn forwards(
 /// How the session runs: tmux/screen and reconnecting, or a local shell's start folder.
 fn session(ui: &mut egui::Ui, ed: &mut Editor, width: f32, theme: &Theme) {
     dialog::section(ui, "Session", theme);
+    dialog::toggle_row(
+        ui,
+        &mut ed.draft.log,
+        "Log the session to a file",
+        "Plain text with timestamps, in the logs folder (Settings → Sessions)",
+        theme,
+    );
     match ed.draft.kind {
         BookmarkKind::Ssh | BookmarkKind::Telnet => {
             if ed.draft.kind == BookmarkKind::Ssh {
@@ -1123,6 +1130,7 @@ mod tests {
         b.auto_reconnect = Some(false);
         b.password_saved = true;
         b.icon = Some("phosphor:database".into());
+        b.log = true;
         b
     }
 

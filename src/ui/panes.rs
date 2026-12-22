@@ -40,6 +40,8 @@ pub struct HeaderView<'a> {
     /// Something is wrong while the session runs (a port forward failed): a warning dot with
     /// this text as its tooltip.
     pub warning: Option<String>,
+    /// The session is being logged to this file (T11.4): a record mark with it as tooltip.
+    pub logging: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -202,6 +204,18 @@ pub fn header(
             theme.icon_font(theme.size.icon_small),
             theme.warning.color(),
         );
+        x += 14.0;
+    }
+    if let Some(path) = &view.logging {
+        let r = p.text(
+            Pos2::new(x, rect.center().y),
+            Align2::LEFT_CENTER,
+            egui_phosphor::regular::RECORD,
+            theme.icon_font(theme.size.icon_small),
+            theme.danger.color(),
+        );
+        ui.interact(r.expand(2.0), id.with("log"), Sense::hover())
+            .on_hover_text(format!("Logging to {path}"));
         x += 14.0;
     }
     let dot = match view.state {
@@ -485,6 +499,7 @@ mod tests {
             title: "a long title that does not fit in the header at all, not even close",
             place: None,
             warning: None,
+            logging: None,
             focused: false,
             zoomed: false,
             can_zoom: true,
@@ -749,6 +764,7 @@ mod tests {
                 title,
                 place,
                 warning: None,
+                logging: None,
                 focused: true,
                 zoomed: false,
                 can_zoom: false,

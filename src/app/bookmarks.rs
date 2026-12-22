@@ -597,14 +597,17 @@ impl App {
             }
         }
         // Opening can fail (a shell that doesn't start).
-        if let Some((tab, pane)) = self.placed.take()
-            && let Some(pane) = self.pane_mut(tab, pane)
+        if let Some((tab, pane_id)) = self.placed.take()
+            && let Some(pane) = self.pane_mut(tab, pane_id)
         {
             pane.name = Some(b.name.clone());
             pane.bookmark = Some(b.id.clone());
             // Typing the hook into a tmux shell could land in a running program; tmux keeps
             // OSC 7 to itself anyway.
             pane.follow_cwd = b.kind == BookmarkKind::Ssh && b.follow_cwd && !b.persistent_shell;
+            if b.log {
+                self.toggle_log(ctx, tab, pane_id);
+            }
         }
     }
 

@@ -58,6 +58,9 @@ pub struct Settings {
     /// "Click to connect" card.
     pub restore_connect_remote: bool,
     pub osc52_clipboard: bool,
+    /// Where session logs go (T11.4); empty = `Documents\climinal logs`.
+    #[serde(default)]
+    pub log_dir: String,
     /// The program remote files are edited in: a command line, `{file}` standing for the file
     /// (else it goes last). Empty: Windows' app for the file's type, Notepad when it has none.
     pub editor: String,
@@ -160,6 +163,7 @@ impl Default for Settings {
             start_page: false,
             restore_connect_remote: true,
             osc52_clipboard: false,
+            log_dir: String::new(),
             editor: String::new(),
             file_transfer: crate::config::bookmarks::Transfer::Auto,
             parallel_transfers: 2,

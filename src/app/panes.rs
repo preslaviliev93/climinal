@@ -277,6 +277,7 @@ impl App {
                     unencrypted: matches!(pane.origin, Origin::Telnet(_)),
                     state: pane.state(),
                     warning,
+                    logging: pane.session.log_path().map(|p| p.display().to_string()),
                 };
                 if let Some(a) = pane_ui::header(ui, pid, h, &view, theme) {
                     actions.push(a);
@@ -567,5 +568,53 @@ impl App {
                 }
             }
         }
+    }
+}
+
+impl App {
+    /// Starts or ends the log of pane `(tab, pane)` (T11.4): a plain-text file named after
+    /// the pane in the logs folder.
+    pub(super) fn toggle_log(&mut self, ctx: &egui::Context, tab: TabId, pane: PaneId) {
+        let dir = self.log_dir();
+        let Some(pane) = self.pane_mut(tab, pane) else {
+            return;
+        };
+        if pane.session.log_path().is_some() {
+            pane.session.stop_log();
+            self.inform(ctx, "Logging stopped.");
+            return;
+        }
+        let path = dir.join(crate::terminal::log::file_name(pane.title()));
+        match pane.session.start_log(&path) {
+            Ok(()) => {
+                let msg = format!("Logging to {}", path.display());
+                self.inform(ctx, msg);
+            }
+            Err(e) => {
+                let msg = format!("Cannot log to {}: {e}", path.display());
+                self.notify(ctx, msg);
+            }
+        }
+    }
+
+    /// Whether the focused pane is being logged (for the menu).
+    pub(super) fn focused_pane_logging(&self) -> Option<bool> {
+        let (tab, pane) = self.focused_pane()?;
+        let i = self.workspace.index_of(tab)?;
+        let pane = self.workspace.tabs()[i].panes.get(pane)?;
+        Some(pane.session.log_path().is_some())
+    }
+
+    /// The folder session logs go to: the `log_dir` setting, else `Documents\climinal logs`,
+    /// else `logs` next to the config.
+    pub(super) fn log_dir(&self) -> std::path::PathBuf {
+        let set = self.settings.log_dir.trim();
+        if !set.is_empty() {
+            return std::path::PathBuf::from(set);
+        }
+        directories::UserDirs::new()
+            .and_then(|d| d.document_dir().map(|p| p.join("climinal logs")))
+            .or_else(|| self.paths.as_ref().map(|p| p.config_dir.join("logs")))
+            .unwrap_or_else(|| std::path::PathBuf::from("logs"))
     }
 }

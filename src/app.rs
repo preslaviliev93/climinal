@@ -932,6 +932,18 @@ impl App {
                 if ui.button("SSH keys…").clicked() {
                     open_keys = true;
                 }
+                if let Some(logging) = self.focused_pane_logging() {
+                    let label = if logging {
+                        "Stop logging this session"
+                    } else {
+                        "Log this session to a file"
+                    };
+                    if ui.button(label).clicked()
+                        && let Some((tab, pane)) = self.focused_pane()
+                    {
+                        self.toggle_log(ui.ctx(), tab, pane);
+                    }
+                }
                 let snippets = egui::Button::new("Snippets…")
                     .shortcut_text(self.keymap.label(Action::Snippets).unwrap_or_default());
                 if ui.add(snippets).clicked() {

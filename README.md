@@ -50,6 +50,8 @@ into one window, and leaves the rest out.
 - **MultiPaste**: paste one script into the sessions you choose, with optional Enter and delay.
 - **Snippets**: saved commands in folders, with `{placeholders}` asked for when they run, into
   the focused pane or the panes you pick; import and export as a file.
+- **Session logs**: plain text with timestamps and no escape sequences, per session or always
+  for a bookmark, named after the session in a folder of your choice.
 - Selection, copy on select, right-click paste, clickable links, configurable scrollback.
 - Nine colour schemes (Solarized, Gruvbox, Dracula, Nord, One Dark, Tokyo Night and more), your
   own schemes from TOML (Alacritty theme files work as they are), any installed monospaced font.

@@ -3,6 +3,7 @@
 pub mod colors;
 pub mod emulator;
 pub mod input;
+pub mod log;
 pub mod osc7;
 pub mod pointer;
 pub mod selection;
@@ -453,6 +454,23 @@ impl Session {
         self.sink.output_seq()
     }
 
+    /// Starts logging the output to `path` (T11.4); a log already running is ended first.
+    pub fn start_log(&self, path: &std::path::Path) -> std::io::Result<()> {
+        let writer = log::LogWriter::start(path, self.title())?;
+        self.sink.set_log(Some(Arc::new(writer)));
+        Ok(())
+    }
+
+    /// Ends the log, if one is running (the file gets its closing line).
+    pub fn stop_log(&self) {
+        self.sink.set_log(None);
+    }
+
+    /// The file being logged to, while logging.
+    pub fn log_path(&self) -> Option<std::path::PathBuf> {
+        self.sink.log_path()
+    }
+
     /// SSH: the logged-in connection (for the file panel's SFTP channel).
     pub fn ssh_connection(&self) -> Option<crate::transport::ssh::Connection> {
         self.transport.ssh_connection()
@@ -551,6 +569,41 @@ mod tests {
             "{}",
             screen_text(&s)
         );
+    }
+
+    /// T11.4: the session log holds what the program printed, as plain stamped text, and is
+    /// closed with the session.
+    #[test]
+    fn a_session_log_holds_the_output_as_plain_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(log::file_name("cmd test"));
+        let cmd = ShellCommand::new("cmd.exe")
+            .arg("/c")
+            .arg("echo hello-log-42 & echo second-line");
+        let mut s = Session::spawn_local(&cmd, "cmd", opts()).unwrap();
+        s.start_log(&path).unwrap();
+        assert_eq!(s.log_path().as_deref(), Some(path.as_path()));
+        assert!(
+            wait_until(&mut s, |s| s.state == SessionState::Exited(Some(0))),
+            "state {:?}, screen:\n{}",
+            s.state,
+            screen_text(&s)
+        );
+        s.stop_log();
+        assert!(s.log_path().is_none());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut text = String::new();
+        while Instant::now() < deadline {
+            text = std::fs::read_to_string(&path).unwrap_or_default();
+            if text.contains("log ended") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(text.contains("] hello-log-42"), "{text}");
+        assert!(text.contains("] second-line"), "{text}");
+        assert!(!text.contains('\x1b'), "escape sequences left in: {text:?}");
+        assert!(text.contains("log started"), "{text}");
     }
 
     /// After a remote session ends, a local shell takes over the same terminal: the remote
@@ -990,6 +1043,11 @@ mod tests {
             .unwrap_or((160, 45));
         options.size = TermSize::new(cols, rows);
         let mut s = Session::spawn_local(&cmd, "wsl", options).unwrap();
+        // T11.4: with CLIMINAL_FLOOD_LOG=<file>, the flood is logged as well.
+        let logging = std::env::var("CLIMINAL_FLOOD_LOG").ok();
+        if let Some(path) = &logging {
+            s.start_log(std::path::Path::new(path)).unwrap();
+        }
         std::thread::sleep(Duration::from_millis(1500));
         let t = Instant::now();
         let deadline = t + Duration::from_secs(300);
@@ -999,9 +1057,16 @@ mod tests {
         }
         let took = t.elapsed().saturating_sub(Duration::from_millis(500));
         println!(
-            "headless 50 MB through ConPTY at {cols}x{rows}: ~{took:?} ({:.1} MB/s)",
+            "headless 50 MB through ConPTY at {cols}x{rows}{}: ~{took:?} ({:.1} MB/s)",
+            if logging.is_some() { ", logged" } else { "" },
             50.4 / took.as_secs_f64()
         );
+        if let Some(path) = &logging {
+            s.stop_log();
+            std::thread::sleep(Duration::from_millis(1500));
+            let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            println!("log file: {size} bytes");
+        }
     }
 
     /// T1.7 acceptance: pasting indented code into vim with `autoindent` keeps the indentation

@@ -132,6 +132,9 @@ pub struct Bookmark {
     /// `user@host[:port]`, several separated by commas, nearest first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jump: Option<String>,
+    /// Log the session to a file from the start (T11.4).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub log: bool,
     /// Keys this version doesn't know (written by a newer climinal), kept as they are.
     #[serde(flatten)]
     pub extra: toml::Table,
@@ -165,6 +168,7 @@ impl Bookmark {
             favourite: false,
             forwards: Vec::new(),
             jump: None,
+            log: false,
             extra: toml::Table::new(),
         }
     }
@@ -866,6 +870,7 @@ icon = "phosphor:hard-drives"
 icon_color = "#5ec8ff"
 forwards = ["L 8080:localhost:80", "D 1080"]
 jump = "bastion, ops@10.0.0.1:2200"
+log = true
 added_by_a_newer_version = "kept"
 
 [[bookmark]]
@@ -903,6 +908,7 @@ start_dir = 'C:\work'
         assert!(loaded[1].forwards.is_empty());
         assert_eq!(web.jump.as_deref(), Some("bastion, ops@10.0.0.1:2200"));
         assert_eq!(loaded[1].jump, None);
+        assert!(web.log && !loaded[1].log);
         assert_eq!(loaded[2].start_dir.as_deref(), Some(r"C:\work"));
         assert_eq!(
             secret_id(&web.id, Secret::Password),

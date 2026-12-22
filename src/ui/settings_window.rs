@@ -616,6 +616,21 @@ fn page(
                 theme,
             );
 
+            dialog::section(ui, "Session logs", theme);
+            dialog::labeled(ui, "Folder", theme, |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut s.log_dir)
+                        .desired_width(f32::INFINITY)
+                        .hint_text(r"Documents\climinal logs"),
+                );
+            });
+            dialog::note(
+                ui,
+                "Plain text with a time on every line, escape sequences left out, one file per \
+                 session: … menu → Log this session, or a bookmark's \"Log the session\" switch.",
+                theme,
+            );
+
             dialog::section(ui, "Tabs", theme);
             dialog::toggle_row(
                 ui,

@@ -151,12 +151,17 @@ pub struct OutputSink {
     last_output: Mutex<Option<Instant>>,
     /// Goes up with every piece of output: the UI tells new output from old by it.
     output_seq: AtomicU64,
+    /// The session log, while one is on (T11.4): every chunk is copied to its thread.
+    log: Mutex<Option<Arc<super::log::LogWriter>>>,
 }
 
 impl Sink for OutputSink {
     fn feed(&self, data: &[u8]) {
         *self.last_output.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         self.output_seq.fetch_add(1, Ordering::Relaxed);
+        if let Some(log) = self.log.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            log.feed(data);
+        }
         let cwd = self
             .osc7
             .lock()
@@ -206,6 +211,19 @@ impl OutputSink {
     /// How many pieces of output arrived so far.
     pub fn output_seq(&self) -> u64 {
         self.output_seq.load(Ordering::Relaxed)
+    }
+
+    /// Starts or ends the session log (dropping the old writer closes its file).
+    pub fn set_log(&self, log: Option<Arc<super::log::LogWriter>>) {
+        *self.log.lock().unwrap_or_else(|e| e.into_inner()) = log;
+    }
+
+    pub fn log_path(&self) -> Option<std::path::PathBuf> {
+        self.log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|l| l.path().to_path_buf())
     }
 
     /// Queues an event for the UI thread and wakes it.
@@ -288,6 +306,7 @@ impl Emulator {
             osc7: Mutex::default(),
             last_output: Mutex::default(),
             output_seq: AtomicU64::new(0),
+            log: Mutex::default(),
         });
         Self {
             term,
