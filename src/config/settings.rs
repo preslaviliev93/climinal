@@ -52,6 +52,8 @@ pub struct Settings {
     pub pane_headers: bool,
     /// Reopen the last run's tabs and panes at start (`workspace.toml`).
     pub restore_workspace: bool,
+    /// With nothing to reopen, begin on the start page instead of the default shell.
+    pub start_page: bool,
     /// When restoring, reconnect SSH and Telnet panes by themselves. Off: they wait behind a
     /// "Click to connect" card.
     pub restore_connect_remote: bool,
@@ -154,6 +156,7 @@ impl Default for Settings {
             confirm_close_running: true,
             pane_headers: true,
             restore_workspace: true,
+            start_page: false,
             restore_connect_remote: true,
             osc52_clipboard: false,
             editor: String::new(),

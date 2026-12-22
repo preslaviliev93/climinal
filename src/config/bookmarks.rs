@@ -121,6 +121,9 @@ pub struct Bookmark {
     /// `#rrggbb`; None = the theme's text colour.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_color: Option<String>,
+    /// Listed on the start page.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub favourite: bool,
     /// Keys this version doesn't know (written by a newer climinal), kept as they are.
     #[serde(flatten)]
     pub extra: toml::Table,
@@ -151,6 +154,7 @@ impl Bookmark {
             auto_reconnect: None,
             icon: None,
             icon_color: None,
+            favourite: false,
             extra: toml::Table::new(),
         }
     }

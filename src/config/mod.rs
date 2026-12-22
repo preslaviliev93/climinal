@@ -3,6 +3,7 @@
 pub mod bookmark_sync;
 pub mod bookmarks;
 pub mod import;
+pub mod recent;
 pub mod settings;
 
 use std::path::{Path, PathBuf};
@@ -80,6 +81,11 @@ impl Paths {
     /// The tabs and panes of the last run (T7.1).
     pub fn workspace_file(&self) -> PathBuf {
         self.config_dir.join("workspace.toml")
+    }
+
+    /// The recent connections, for the start page.
+    pub fn recent_file(&self) -> PathBuf {
+        self.config_dir.join("recent.toml")
     }
 
     /// SSH host keys the user trusted (OpenSSH format), unless `known_hosts_file` is set.

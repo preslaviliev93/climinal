@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Pos2, Rect, Vec2};
 
+use crate::config::bookmarks::BookmarkKind;
+use crate::config::recent::RecentEntry;
 use crate::config::{Paths, settings::Settings};
 use crate::keymap::{Action, Keymap};
 use crate::keys::catalog::{KeyCatalog, KeySource};
@@ -113,6 +115,10 @@ pub struct App {
     /// Why the last quick connect failed, and for what was typed then (shown while the field
     /// still holds that).
     quick_connect_error: Option<(String, String)>,
+    /// The start page (shown while no tab is open) and its quick connect field.
+    start_page: crate::ui::start_page::StartPage,
+    /// The recent connections (`recent.toml`), newest first.
+    recent: crate::config::recent::Recent,
     /// The key picked for quick connect (`None` = automatic).
     quick_key: Option<KeySource>,
     /// Keys in `~/.ssh` and the vault.
@@ -377,6 +383,10 @@ impl App {
         });
         let bookmark_sync = bookmarks::start(paths.as_ref(), &cc.egui_ctx);
         let icons_dir = paths.as_ref().map(crate::config::Paths::icons_dir);
+        let recent = paths
+            .as_ref()
+            .map(|p| crate::config::recent::Recent::load(&p.recent_file()))
+            .unwrap_or_default();
         let prefs = settings::Prefs::new(transparent, keymap_problems.clone());
         let mut app = Self {
             settings,
@@ -400,6 +410,8 @@ impl App {
             schemes,
             keymap,
             quick_connect_error: None,
+            start_page: Default::default(),
+            recent,
             quick_key: None,
             keys: KeyCatalog::default(),
             key_manager: None,
@@ -488,7 +500,7 @@ impl App {
                     // neither reopens nor overwrites it.
                     None => {
                         app.start_persisting();
-                        if !app.restore_workspace(&cc.egui_ctx) {
+                        if !app.restore_workspace(&cc.egui_ctx) && !app.settings.start_page {
                             app.open_local(&cc.egui_ctx, first, Place::NEW_TAB);
                         }
                     }
@@ -659,6 +671,117 @@ impl App {
 
     /// Quick connect, from the sidebar's field: `[ssh://]user@host[:port]` opens SSH with the
     /// chosen key, `telnet://host[:port]` Telnet. On a mistake the text stays, with the reason.
+    /// The start page in the terminal area (T10.7), and what was clicked on it.
+    fn start_page(&mut self, ui: &mut egui::Ui, rect: Rect, theme: &Theme) {
+        use crate::ui::start_page::{self, StartAction, StartInputs};
+        let actions = {
+            let scan = self.shells.lock().unwrap_or_else(|e| e.into_inner());
+            let favourites = self
+                .bookmarks
+                .as_ref()
+                .map(|b| {
+                    b.contents()
+                        .bookmarks
+                        .iter()
+                        .filter(|b| b.favourite)
+                        .collect()
+                })
+                .unwrap_or_default();
+            start_page::show(
+                ui,
+                rect,
+                theme,
+                &mut self.start_page,
+                StartInputs {
+                    shells: scan.list.as_deref(),
+                    favourites,
+                    recent: &self.recent.entries,
+                    error: self.quick_connect_error.as_ref(),
+                    icons: &self.icons,
+                },
+            )
+        };
+        let ctx = ui.ctx().clone();
+        for action in actions {
+            match action {
+                StartAction::QuickConnect(typed) => {
+                    self.quick_connect_error = None;
+                    self.quick_connect(&ctx, typed);
+                    if self.quick_connect_error.is_some() {
+                        self.start_page.focus_query();
+                    } else {
+                        self.start_page.query.clear();
+                    }
+                }
+                StartAction::Shell(id) => self.open_shell_by_id(&ctx, &id),
+                StartAction::Bookmark(id) => {
+                    if let Some(b) = self.bookmark(&id) {
+                        self.connect_bookmark(&ctx, &b, Place::NEW_TAB);
+                    }
+                }
+                StartAction::Recent(i) => {
+                    let Some(e) = self.recent.entries.get(i).cloned() else {
+                        continue;
+                    };
+                    if let Some(b) = e.bookmark.as_deref().and_then(|id| self.bookmark(id)) {
+                        self.connect_bookmark(&ctx, &b, Place::NEW_TAB);
+                        continue;
+                    }
+                    match e.kind {
+                        BookmarkKind::Local => {
+                            self.open_shell_by_id(&ctx, e.shell.as_deref().unwrap_or_default());
+                        }
+                        BookmarkKind::Ssh => {
+                            let port = e.port.unwrap_or(22);
+                            self.quick_connect(&ctx, format!("{}@{}:{}", e.user, e.host, port));
+                        }
+                        BookmarkKind::Telnet => {
+                            let port = e.port.unwrap_or(23);
+                            self.quick_connect(&ctx, format!("telnet://{}:{}", e.host, port));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Opens the local shell whose `ShellProfile::id` is `id` (the default shell if it is
+    /// unknown), noting it as recent.
+    fn open_shell_by_id(&mut self, ctx: &egui::Context, id: &str) {
+        let profile = self
+            .shells
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .list
+            .as_ref()
+            .and_then(|l| l.iter().find(|p| p.id == id).cloned());
+        match profile {
+            Some(profile) => {
+                self.record_recent(RecentEntry::shell(&profile.id, &profile.name));
+                self.open_local(ctx, profile, Place::NEW_TAB);
+            }
+            None => self.open_default_shell(ctx),
+        }
+    }
+
+    /// Notes a connection on the start page's recent list and saves it (off the UI thread).
+    pub(crate) fn record_recent(&mut self, entry: RecentEntry) {
+        self.recent.push(entry);
+        self.save_recent();
+    }
+
+    /// Writes `recent.toml` on a background thread.
+    pub(crate) fn save_recent(&self) {
+        if let Some(path) = self.paths.as_ref().map(Paths::recent_file) {
+            let snapshot = self.recent.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = snapshot.save(&path) {
+                    tracing::warn!("cannot save the recent list: {e:#}");
+                }
+            });
+        }
+    }
+
     fn quick_connect(&mut self, ctx: &egui::Context, typed: String) {
         let failed = |app: &mut Self, e: String| {
             app.quick_connect_error = Some((typed.clone(), e));
@@ -672,6 +795,7 @@ impl App {
             match TelnetTarget::parse(&typed) {
                 Ok(target) => {
                     self.sidebar.clear_query();
+                    self.record_recent(RecentEntry::telnet(&target.host, target.port));
                     self.open_telnet(ctx, target, Place::NEW_TAB, None, Default::default());
                 }
                 Err(e) => failed(self, e),
@@ -682,6 +806,7 @@ impl App {
             Ok(target) => match self.auth_for(self.quick_key.as_ref()) {
                 Ok(auth) => {
                     self.sidebar.clear_query();
+                    self.record_recent(RecentEntry::ssh(&target.user, &target.host, target.port));
                     self.open_ssh(ctx, target, auth, Place::NEW_TAB, None, None);
                 }
                 Err(e) => {
@@ -1083,6 +1208,7 @@ impl App {
                         .as_ref()
                         .and_then(|l| l.get(i).cloned());
                     if let Some(profile) = profile {
+                        self.record_recent(RecentEntry::shell(&profile.id, &profile.name));
                         self.open_local(&ctx, profile, Place::NEW_TAB);
                     }
                 }
@@ -1366,23 +1492,7 @@ impl App {
             ui.painter()
                 .rect_filled(rect, theme.panel_radius(), theme.terminal_background());
             glass::edge(ui.painter(), rect, theme);
-            let open = ui
-                .scope_builder(
-                    egui::UiBuilder::new().max_rect(Rect::from_center_size(
-                        rect.center(),
-                        Vec2::new(200.0, 44.0),
-                    )),
-                    |ui| {
-                        ui.vertical_centered(|ui| {
-                            glass::button(ui, Some(egui_phosphor::regular::PLUS), "New tab", theme)
-                        })
-                        .inner
-                    },
-                )
-                .inner;
-            if open.clicked() {
-                self.open_default_shell(ui.ctx());
-            }
+            self.start_page(ui, rect, theme);
             self.show_notice(ui, rect, theme);
             return;
         }

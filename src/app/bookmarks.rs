@@ -303,12 +303,26 @@ impl App {
         let Some(sync) = self.bookmarks.as_mut() else {
             return;
         };
-        let doomed: Vec<String> = removed_by(&change, sync.contents())
-            .into_iter()
+        let removed = removed_by(&change, sync.contents());
+        let doomed: Vec<String> = removed
+            .iter()
             .filter(|b| b.password_saved || b.passphrase_saved)
             .map(|b| b.id.clone())
             .collect();
+        let gone: Vec<String> = removed.iter().map(|b| b.id.clone()).collect();
         sync.apply(change);
+        // The start page's recent list stops pointing at them.
+        if gone.iter().any(|id| {
+            self.recent
+                .entries
+                .iter()
+                .any(|e| e.bookmark.as_deref() == Some(id))
+        }) {
+            for id in &gone {
+                self.recent.forget_bookmark(id);
+            }
+            self.save_recent();
+        }
         if !doomed.is_empty() {
             let ids = doomed
                 .iter()
@@ -357,6 +371,7 @@ impl App {
             }
             return;
         }
+        self.record_recent(crate::config::recent::RecentEntry::from_bookmark(b));
         self.open_bookmark(ctx, b, at);
     }
 

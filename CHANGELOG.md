@@ -6,6 +6,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- A start page in the terminal area while no tab is open (T10.7): quick connect, a button per local shell, the favourite bookmarks and the recent connections, each a click from a session. "Add to favourites" sits in a bookmark's right-click menu; the recent list (`recent.toml`, newest first, twelve entries, never a password) survives a restart. A new "Begin on the start page" setting (Sessions) starts there instead of in the default shell when there is nothing to reopen.
+
 ### Changed
 - New screenshots in the README and the Microsoft Store listing, showing the 1.1.0 look: the Aurora dark and light themes with split panes, and the redesigned bookmark editor (T10.9).
 

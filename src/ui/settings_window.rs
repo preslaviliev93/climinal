@@ -608,6 +608,13 @@ fn page(
                     theme,
                 );
             });
+            dialog::toggle_row(
+                ui,
+                &mut s.start_page,
+                "Begin on the start page",
+                "When there is nothing to reopen: the start page (shells, favourites, recent) instead of the default shell.",
+                theme,
+            );
 
             dialog::section(ui, "Tabs", theme);
             dialog::toggle_row(

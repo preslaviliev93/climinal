@@ -1139,6 +1139,20 @@ fn bookmark_menu(
     if ui.button("Change icon…").clicked() {
         actions.push(SidebarAction::BookmarkIcon(bookmark.id.clone()));
     }
+    let fav = if bookmark.favourite {
+        "Remove from favourites"
+    } else {
+        "Add to favourites"
+    };
+    if ui
+        .button(fav)
+        .on_hover_text("Favourites are listed on the start page.")
+        .clicked()
+    {
+        let mut b = bookmark.clone();
+        b.favourite = !b.favourite;
+        actions.push(SidebarAction::Change(Change::Update(b)));
+    }
     if ui.button("Duplicate").clicked() {
         let mut copy = bookmark.clone();
         copy.id = crate::config::bookmarks::new_id();
