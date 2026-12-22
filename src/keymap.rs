@@ -46,6 +46,8 @@ pub enum Action {
     OpenSettings,
     /// Open the snippets dialog (T11.3).
     Snippets,
+    /// Open the command palette (T11.5).
+    CommandPalette,
 }
 
 impl Action {
@@ -77,11 +79,75 @@ impl Action {
             "multi_paste" => Self::MultiPaste,
             "open_settings" => Self::OpenSettings,
             "snippets" => Self::Snippets,
+            "command_palette" => Self::CommandPalette,
             _ => {
                 let n: u8 = name.strip_prefix("tab_")?.parse().ok()?;
                 return (1..=9).contains(&n).then_some(Self::GoToTab(n));
             }
         })
+    }
+
+    /// The actions the command palette lists (T11.5): everything but the tab numbers and the
+    /// palette itself.
+    pub const PALETTE: &'static [Action] = &[
+        Self::NewTab,
+        Self::CloseTab,
+        Self::NextTab,
+        Self::PrevTab,
+        Self::SplitRight,
+        Self::SplitDown,
+        Self::ClosePane,
+        Self::ZoomPane,
+        Self::EqualizePanes,
+        Self::FocusPane(Side::Left),
+        Self::FocusPane(Side::Right),
+        Self::FocusPane(Side::Up),
+        Self::FocusPane(Side::Down),
+        Self::ToggleMultiExec,
+        Self::MultiPaste,
+        Self::Snippets,
+        Self::Copy,
+        Self::Paste,
+        Self::ZoomIn,
+        Self::ZoomOut,
+        Self::ZoomReset,
+        Self::ToggleSidebar,
+        Self::ToggleFilePanel,
+        Self::LockVault,
+        Self::OpenSettings,
+    ];
+
+    /// What the action is called in menus and the palette.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NewTab => "New tab",
+            Self::CloseTab => "Close tab",
+            Self::NextTab => "Next tab",
+            Self::PrevTab => "Previous tab",
+            Self::GoToTab(_) => "Go to tab",
+            Self::Copy => "Copy",
+            Self::Paste => "Paste",
+            Self::ZoomIn => "Larger text",
+            Self::ZoomOut => "Smaller text",
+            Self::ZoomReset => "Reset text size",
+            Self::ToggleSidebar => "Show or hide the sidebar",
+            Self::ToggleFilePanel => "Show or hide the file panel",
+            Self::LockVault => "Lock the vault",
+            Self::SplitRight => "Split right",
+            Self::SplitDown => "Split down",
+            Self::ClosePane => "Close pane",
+            Self::FocusPane(Side::Left) => "Focus the pane on the left",
+            Self::FocusPane(Side::Right) => "Focus the pane on the right",
+            Self::FocusPane(Side::Up) => "Focus the pane above",
+            Self::FocusPane(Side::Down) => "Focus the pane below",
+            Self::ZoomPane => "Zoom the pane (show it alone)",
+            Self::EqualizePanes => "Equalize the panes",
+            Self::ToggleMultiExec => "MultiExec on or off",
+            Self::MultiPaste => "MultiPaste…",
+            Self::OpenSettings => "Settings…",
+            Self::Snippets => "Snippets…",
+            Self::CommandPalette => "Command palette",
+        }
     }
 
     /// Whether holding the keys down repeats the action (opening or closing a tab doesn't).
@@ -352,6 +418,7 @@ mod tests {
             (Key::I, ctrl_shift, Action::ToggleMultiExec),
             (Key::V, ctrl_shift | Modifiers::ALT, Action::MultiPaste),
             (Key::S, ctrl_shift, Action::Snippets),
+            (Key::P, ctrl_shift, Action::CommandPalette),
             (Key::Comma, ctrl, Action::OpenSettings),
         ];
         for (key, mods, action) in cases {

@@ -194,7 +194,7 @@ impl App {
     }
 
     /// A bookmark by id, else by name (ignoring case).
-    fn find_bookmark(&self, wanted: &str) -> Option<Bookmark> {
+    pub(super) fn find_bookmark(&self, wanted: &str) -> Option<Bookmark> {
         let list = &self.bookmarks.as_ref()?.contents().bookmarks;
         list.iter()
             .find(|b| b.id == wanted)

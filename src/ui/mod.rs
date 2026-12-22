@@ -16,6 +16,7 @@ pub mod key_manager;
 pub mod key_picker;
 pub mod motion;
 pub mod multi_paste;
+pub mod palette;
 pub mod panes;
 pub mod settings_window;
 pub mod sidebar;

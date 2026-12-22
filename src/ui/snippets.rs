@@ -21,6 +21,19 @@ pub struct SnippetsDialog {
     confirm_delete: Option<String>,
     /// The search field takes the keyboard on the first frame.
     started: bool,
+    /// Run this snippet (its id) as soon as the dialog shows (the command palette, T11.5).
+    pending_run: Option<String>,
+}
+
+impl SnippetsDialog {
+    /// A dialog that runs `id` into the focused pane at once (asking for placeholders first).
+    pub fn for_run(id: String) -> Self {
+        Self {
+            selected: Some(id.clone()),
+            pending_run: Some(id),
+            ..Default::default()
+        }
+    }
 }
 
 struct Draft {
@@ -100,6 +113,11 @@ pub fn show(
     has_pane: bool,
     theme: &Theme,
 ) -> Option<Action> {
+    if let Some(id) = state.pending_run.take()
+        && let Some(a) = run(state, snippets, &id, RunTarget::Focused)
+    {
+        return Some(a);
+    }
     let mut action = None;
     let mut clicked = dialog::Actions::default();
     let (title, subtitle) = match (&state.draft, &state.fill) {

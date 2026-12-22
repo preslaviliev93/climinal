@@ -52,6 +52,8 @@ into one window, and leaves the rest out.
   the focused pane or the panes you pick; import and export as a file.
 - **Session logs**: plain text with timestamps and no escape sequences, per session or always
   for a bookmark, named after the session in a folder of your choice.
+- **Command palette** (Ctrl+Shift+P): every action with its shortcut, every bookmark, shell,
+  snippet and settings page, found by fuzzy typing and run with Enter.
 - Selection, copy on select, right-click paste, clickable links, configurable scrollback.
 - Nine colour schemes (Solarized, Gruvbox, Dracula, Nord, One Dark, Tokyo Night and more), your
   own schemes from TOML (Alacritty theme files work as they are), any installed monospaced font.
@@ -172,6 +174,7 @@ Start climinal and you get your default shell in the first tab. From there:
 | MultiExec on / off | Ctrl+Shift+I |
 | MultiPaste | Ctrl+Shift+Alt+V |
 | Snippets | Ctrl+Shift+S |
+| Command palette | Ctrl+Shift+P |
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V (Ctrl+C copies when text is selected) |
 | Font size | Ctrl+= / Ctrl+- / Ctrl+0 |
 | Bookmarks sidebar / file panel | Ctrl+Shift+B / Ctrl+Shift+F |

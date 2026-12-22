@@ -5,6 +5,7 @@ mod icons;
 mod import;
 mod keys;
 mod multi_paste;
+mod palette;
 mod panes;
 mod restore;
 mod settings;
@@ -132,6 +133,8 @@ pub struct App {
     /// Command snippets (`snippets.toml`, T11.3) and their dialog while open.
     snippets: crate::config::snippets::Snippets,
     snippet_dialog: Option<crate::ui::snippets::SnippetsDialog>,
+    /// The command palette while open (T11.5).
+    palette: Option<crate::ui::palette::Palette>,
     /// Key generation or import running in the background.
     key_job: Option<mpsc::Receiver<keys::KeyJob>>,
     /// Questions from sessions (host keys, logins), shown one at a time.
@@ -434,6 +437,7 @@ impl App {
             tunnel_manager: None,
             snippets,
             snippet_dialog: None,
+            palette: None,
             key_job: None,
             questions: Default::default(),
             show_sidebar: true,
@@ -1392,6 +1396,7 @@ impl App {
             Action::MultiPaste => self.open_multi_paste(),
             Action::OpenSettings => self.open_settings(None),
             Action::Snippets => self.open_snippets(),
+            Action::CommandPalette => self.open_palette(),
             Action::EqualizePanes => {
                 if let Some(t) = self.workspace.active_mut() {
                     t.panes.equalize();
@@ -2037,6 +2042,7 @@ impl App {
         self.key_manager_dialog(&ctx, &theme);
         self.tunnel_dialog(&ctx, &theme);
         self.snippets_dialog(&ctx, &theme);
+        self.palette_dialog(&ctx, &theme);
         self.vault_dialog(&ctx, &theme);
         self.transfers_tick(&ctx, &theme);
         self.edits_tick(&ctx);
