@@ -179,7 +179,7 @@ impl<'a> Dialog<'a> {
             .backdrop_color(theme.scrim.color())
             .frame(card)
             .show(ctx, |ui| {
-                self.card(ui, &mut shown, &mut content, max_body, radius);
+                self.card(ui, &mut shown, &mut content, max_body, radius, true);
             });
         let top = (modal.is_top_modal || alone) && !modal.any_popup_open && !self.covered;
         self.keys(ctx, top, &mut shown);
@@ -262,7 +262,14 @@ impl<'a> Dialog<'a> {
             ui.painter()
                 .rect_filled(full, 0.0, theme.dialog_glass.color());
             let card = ui.scope_builder(egui::UiBuilder::new().max_rect(full), |ui| {
-                self.card(ui, &mut shown, &mut content, max_body, WINDOW_RADIUS);
+                self.card(
+                    ui,
+                    &mut shown,
+                    &mut content,
+                    max_body,
+                    WINDOW_RADIUS,
+                    size.is_some(),
+                );
             });
             let top = !egui::Popup::is_any_open(&ctx) && !self.covered;
             self.keys(&ctx, top, &mut shown);
@@ -316,8 +323,15 @@ impl<'a> Dialog<'a> {
         content: &mut impl FnMut(&mut Ui, Part),
         max_body: f32,
         radius: f32,
+        visible: bool,
     ) {
         let theme = self.theme;
+        // The card fades in over its first frames (a window dialog once it is shown).
+        if visible {
+            let t =
+                crate::ui::motion::appear(ui.ctx(), self.id.with("open"), crate::ui::motion::SECS);
+            ui.multiply_opacity(t);
+        }
         // The body never shrinks while the dialog is open, so the footer doesn't jump when a
         // choice hides fields.
         let tallest = self.id.with("tallest-body");
@@ -490,9 +504,7 @@ pub fn glyph(
 fn close_button(ui: &mut Ui, theme: &Theme) -> Response {
     // Not a Tab stop: Esc does the same.
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::CLICK);
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(resp.id, resp.hovered(), ANIM_SECS);
+    let hover = crate::ui::motion::animate(ui.ctx(), resp.id, resp.hovered(), ANIM_SECS);
     let p = ui.painter();
     p.rect_filled(
         rect,
@@ -730,7 +742,7 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str, theme: &Theme) -> Respons
         *on = !*on;
         resp.mark_changed();
     }
-    let t = ui.ctx().animate_bool_with_time(resp.id, *on, ANIM_SECS);
+    let t = crate::ui::motion::animate(ui.ctx(), resp.id, *on, ANIM_SECS);
     let p = ui.painter();
     let radius = rect.height() / 2.0;
     let track = theme
@@ -839,9 +851,8 @@ pub fn button(
     };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     if ui.is_rect_visible(rect) {
-        let hover = ui
-            .ctx()
-            .animate_bool_with_time(resp.id, enabled && resp.hovered(), ANIM_SECS);
+        let hover =
+            crate::ui::motion::animate(ui.ctx(), resp.id, enabled && resp.hovered(), ANIM_SECS);
         let pressed = resp.is_pointer_button_down_on();
         let p = ui.painter();
         let r = theme.widget_radius();

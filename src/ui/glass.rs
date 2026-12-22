@@ -76,9 +76,7 @@ pub fn button(ui: &mut egui::Ui, icon: Option<&str>, label: &str, theme: &Theme)
     let size = galley.size() + Vec2::new(28.0, 14.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
-        let hover = ui
-            .ctx()
-            .animate_bool_with_time(resp.id, resp.hovered(), HOVER_ANIM_SECS);
+        let hover = crate::ui::motion::animate(ui.ctx(), resp.id, resp.hovered(), HOVER_ANIM_SECS);
         let pressed = resp.is_pointer_button_down_on();
         let fill = if pressed {
             theme.widget_active.color()
@@ -127,9 +125,7 @@ pub fn button(ui: &mut egui::Ui, icon: Option<&str>, label: &str, theme: &Theme)
 pub fn icon_button(ui: &mut egui::Ui, icon: &str, tooltip: &str, theme: &Theme) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
     if ui.is_rect_visible(rect) {
-        let hover = ui
-            .ctx()
-            .animate_bool_with_time(resp.id, resp.hovered(), HOVER_ANIM_SECS);
+        let hover = crate::ui::motion::animate(ui.ctx(), resp.id, resp.hovered(), HOVER_ANIM_SECS);
         let p = ui.painter();
         p.rect_filled(
             rect,
@@ -158,9 +154,12 @@ pub fn tab(ui: &mut egui::Ui, icon: &str, title: &str, active: bool, theme: &The
     let size = Vec2::new((galley.size().x + 32.0).max(120.0), 30.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
-        let hover =
-            ui.ctx()
-                .animate_bool_with_time(resp.id, resp.hovered() || active, HOVER_ANIM_SECS);
+        let hover = crate::ui::motion::animate(
+            ui.ctx(),
+            resp.id,
+            resp.hovered() || active,
+            HOVER_ANIM_SECS,
+        );
         let p = ui.painter();
         let base = if active {
             theme.widget_hover.color()

@@ -8,6 +8,7 @@ use crate::terminal::SessionState;
 use crate::terminal::widget::{self, Keystroke, TerminalView};
 use crate::ui::glass;
 use crate::ui::icon_set;
+use crate::ui::motion;
 use crate::ui::panes::{self as pane_ui, HeaderView, PaneAction};
 use crate::ui::sidebar;
 use crate::ui::theme::Theme;
@@ -329,8 +330,13 @@ impl App {
             if receives {
                 pane_ui::multi_border(ui.painter(), r, theme);
             }
-            if many && !zoomed && pid == focus {
-                pane_ui::focus_ring(ui.painter(), r, receives, theme);
+            if many && !zoomed {
+                // The ring fades from the pane that lost the keyboard to the one that has it.
+                let ring_id = egui::Id::unique(("climinal-pane-focus", tab_id.0, pid.0));
+                let alpha = motion::animate(ui.ctx(), ring_id, pid == focus, motion::SECS);
+                if alpha > 0.0 {
+                    pane_ui::focus_ring(ui.painter(), r, receives, alpha, theme);
+                }
             }
             if let (Some(bookmark), Some(pos)) = (&dragged, pointer)
                 && r.contains(pos)

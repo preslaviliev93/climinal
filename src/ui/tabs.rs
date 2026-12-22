@@ -12,6 +12,7 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icons;
 
+use super::motion;
 use super::theme::Theme;
 use crate::workspace::{Side, TabState};
 
@@ -91,6 +92,8 @@ struct BarState {
     focus_rename: bool,
     /// Last active tab, to scroll a newly activated tab into view once.
     last_active: Option<u64>,
+    /// The bar has been drawn: tabs that come later grow in (the first set doesn't).
+    drawn: bool,
 }
 
 /// Lays out and draws the bar in `rect`. `active` indexes `tabs`; `shells` is `None` while
@@ -170,9 +173,25 @@ pub fn show(
     let dragged = tabs
         .iter()
         .position(|t| ui.ctx().is_being_dragged(tab_id(t.id)));
+    // A tab that appears grows to its width; the ones there when the bar first draws don't.
+    let grown: Vec<f32> = tabs
+        .iter()
+        .map(|t| {
+            let id = tab_id(t.id).with("appear");
+            if st.drawn {
+                motion::appear(ui.ctx(), id, motion::SECS)
+            } else {
+                motion::settle(ui.ctx(), id);
+                1.0
+            }
+        })
+        .collect();
+    st.drawn = true;
+    let mut left = strip.left() - st.scroll;
     for (i, tab) in tabs.iter().enumerate() {
-        let left = strip.left() + i as f32 * step - st.scroll;
-        let r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(tab_w, TAB_HEIGHT));
+        let w = tab_w * grown[i];
+        let r = Rect::from_min_size(Pos2::new(left, y), Vec2::new(w, TAB_HEIGHT));
+        left += w + GAP;
         let visible = r.intersect(strip);
         if visible.width() <= 1.0 {
             continue;
@@ -244,9 +263,12 @@ pub fn show(
             }
         });
 
-        let hover =
-            ui.ctx()
-                .animate_bool_with_time(resp.id, resp.hovered() || is_active, HOVER_ANIM_SECS);
+        let hover = crate::ui::motion::animate(
+            ui.ctx(),
+            resp.id,
+            resp.hovered() || is_active,
+            HOVER_ANIM_SECS,
+        );
         paint_tab(
             ui,
             &painter,
@@ -319,9 +341,7 @@ pub fn show(
         Vec2::splat(PLUS_W),
     );
     let resp = ui.interact(plus, egui::Id::unique("climinal-tab-new"), Sense::click());
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(resp.id, resp.hovered(), HOVER_ANIM_SECS);
+    let hover = crate::ui::motion::animate(ui.ctx(), resp.id, resp.hovered(), HOVER_ANIM_SECS);
     ui.painter().rect_filled(
         plus.shrink(2.0),
         theme.widget_radius(),
@@ -647,6 +667,8 @@ mod tests {
             let mut fonts = egui::FontDefinitions::default();
             egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
             ctx.set_fonts(fonts);
+            // The tests click where a tab will be; a tab growing in would move that.
+            motion::set_off(&ctx, true);
             Self {
                 ctx,
                 theme: Theme::glass_dark(),
@@ -1045,6 +1067,79 @@ mod tests {
             dots(&shapes(&h, &tabs, 0)),
             0,
             "the bell says more than the dot"
+        );
+    }
+    #[test]
+    fn a_new_tab_grows_in_and_the_first_set_does_not() {
+        let h = Harness::new(800.0);
+        motion::set_off(&h.ctx, false);
+        let tab = |id: u64, title: &'static str| TabView {
+            id,
+            icon: icons::TERMINAL,
+            icon_color: None,
+            image: None,
+            title,
+            unencrypted: false,
+            bell: false,
+            activity: false,
+            state: TabState::Running,
+        };
+        // Where "three"'s title is drawn says how wide the tabs before it are.
+        let title_x = |tabs: &[TabView<'_>], time: f64| -> f32 {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(2000.0, 300.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = h.ctx.run_ui(input, |ui| {
+                show(ui, h.rect, tabs, Some(0), Some(&[]), &h.theme);
+            });
+            out.textures_delta.clear();
+            out.shapes
+                .iter()
+                .find_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "three" => Some(t.pos.x),
+                    _ => None,
+                })
+                .expect("three is drawn")
+        };
+        let two = [tab(1, "one"), tab(3, "three")];
+        let settled = title_x(&two, 0.0);
+        assert_eq!(title_x(&two, 0.02), settled, "the first set doesn't move");
+        let three = [tab(1, "one"), tab(2, "two"), tab(3, "three")];
+        let mut t = 0.04;
+        let mut last = title_x(&three, t);
+        let full = {
+            let h2 = Harness::new(800.0);
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(2000.0, 300.0))),
+                ..Default::default()
+            };
+            let mut out = h2.ctx.run_ui(input, |ui| {
+                show(ui, h2.rect, &three, Some(0), Some(&[]), &h2.theme);
+            });
+            out.textures_delta.clear();
+            out.shapes
+                .iter()
+                .find_map(|c| match &c.shape {
+                    egui::Shape::Text(s) if s.galley.text() == "three" => Some(s.pos.x),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert!(
+            last < full - 20.0,
+            "a new tab starts narrow: {last} vs {full}"
+        );
+        for _ in 0..60 {
+            t += 0.02;
+            let x = title_x(&three, t);
+            assert!(x >= last - 0.01, "grows only: {x} after {last}");
+            last = x;
+        }
+        assert!(
+            (last - full).abs() < 0.5,
+            "ends at full width: {last} vs {full}"
         );
     }
 }

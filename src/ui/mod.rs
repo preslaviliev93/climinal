@@ -14,6 +14,7 @@ pub mod icon_set;
 pub mod import_dialog;
 pub mod key_manager;
 pub mod key_picker;
+pub mod motion;
 pub mod multi_paste;
 pub mod panes;
 pub mod settings_window;

@@ -354,7 +354,7 @@ pub fn scrollbar(
             SCROLLBAR_LINGER - since_scroll,
         ));
     }
-    let alpha = ctx.animate_bool_with_time(id.with("scrollbar-fade"), visible, 0.15);
+    let alpha = crate::ui::motion::animate(&ctx, id.with("scrollbar-fade"), visible, 0.15);
     if alpha <= 0.0 {
         ctx.data_mut(|d| d.insert_temp(id, st));
         return None;

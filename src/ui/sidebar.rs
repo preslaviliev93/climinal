@@ -538,9 +538,7 @@ fn icon_button(
     theme: &Theme,
 ) -> egui::Response {
     let resp = ui.interact(rect, id, Sense::click());
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(id.with("hover"), resp.hovered(), 0.12);
+    let hover = crate::ui::motion::animate(ui.ctx(), id.with("hover"), resp.hovered(), 0.12);
     ui.painter().rect_filled(
         rect,
         7.0,
@@ -936,9 +934,7 @@ fn tree_row(
     }
 
     // Look: a raised pill under the selected row, a soft one on hover, a line per level.
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(id.with("hover"), resp.hovered(), 0.12);
+    let hover = crate::ui::motion::animate(ui.ctx(), id.with("hover"), resp.hovered(), 0.12);
     let shape_r = rect.shrink2(Vec2::new(0.0, 0.5));
     if selected {
         painter.rect_filled(

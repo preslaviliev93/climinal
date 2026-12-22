@@ -115,6 +115,8 @@ pub struct App {
     /// Why the last quick connect failed, and for what was typed then (shown while the field
     /// still holds that).
     quick_connect_error: Option<(String, String)>,
+    /// When Windows' "Animation effects" setting was last read (`ui::motion`).
+    motion_checked: Instant,
     /// The start page (shown while no tab is open) and its quick connect field.
     start_page: crate::ui::start_page::StartPage,
     /// The recent connections (`recent.toml`), newest first.
@@ -410,6 +412,7 @@ impl App {
             schemes,
             keymap,
             quick_connect_error: None,
+            motion_checked: Instant::now(),
             start_page: Default::default(),
             recent,
             quick_key: None,
@@ -1895,6 +1898,10 @@ impl eframe::App for App {
 impl App {
     fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if self.motion_checked.elapsed() >= Duration::from_secs(1) {
+            self.motion_checked = Instant::now();
+            crate::ui::motion::refresh_from_windows();
+        }
         self.intercept_window_close(&ctx);
         self.poll_sessions(&ctx);
         self.bookmark_events(&ctx);

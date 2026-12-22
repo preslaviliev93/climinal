@@ -293,9 +293,7 @@ fn row(
         ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
     let _ = id;
     if ui.is_rect_visible(rect) {
-        let hover = ui
-            .ctx()
-            .animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+        let hover = crate::ui::motion::animate(ui.ctx(), resp.id, resp.hovered(), 0.12);
         let p = ui.painter();
         if hover > 0.0 {
             p.rect_filled(

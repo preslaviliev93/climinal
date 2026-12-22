@@ -294,9 +294,7 @@ pub fn dividers(
                 ratio: d.ratio_at(pos, GAP),
             });
         }
-        let shown = ui
-            .ctx()
-            .animate_bool_with_time(id.with("hover"), active, 0.12);
+        let shown = crate::ui::motion::animate(ui.ctx(), id.with("hover"), active, 0.12);
         if shown > 0.0 {
             let line = match d.layout {
                 Layout::Row => Rect::from_center_size(
@@ -319,11 +317,11 @@ pub fn dividers(
 
 /// The accent border around the pane that has the keyboard (inside the MultiExec border when
 /// the pane has one).
-pub fn focus_ring(painter: &egui::Painter, rect: Rect, inside: bool, theme: &Theme) {
+pub fn focus_ring(painter: &egui::Painter, rect: Rect, inside: bool, alpha: f32, theme: &Theme) {
     painter.rect_stroke(
         rect,
         theme.panel_radius(),
-        Stroke::new(1.5, theme.accent_fg()),
+        Stroke::new(1.5, theme.accent_fg().gamma_multiply(alpha)),
         if inside {
             StrokeKind::Inside
         } else {
