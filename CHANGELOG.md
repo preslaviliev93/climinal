@@ -13,7 +13,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 - The active tab's accent mark runs the tab's full width (T10.4).
-
+- Light themes darken a bookmark or folder tint that would be too pale on their panels (hue kept, at least 3:1), in the sidebar, tabs, pane headers, the start page and the icon chooser; the saved colour is untouched (T10.6).
 - New screenshots in the README and the Microsoft Store listing, showing the 1.1.0 look: the Aurora dark and light themes with split panes, and the redesigned bookmark editor (T10.9).
 
 ## [1.1.0] - 2026-12-15

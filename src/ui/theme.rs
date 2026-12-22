@@ -10,6 +10,34 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hex(pub Color32);
 
+/// WCAG 2 contrast ratio of two opaque colours (1:1 to 21:1).
+pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+    let lum = |c: Color32| {
+        let lin = [c.r(), c.g(), c.b()].map(|v| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.039_28 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// `top` (premultiplied, as egui blends) over an opaque `bottom`.
+pub fn over(top: Color32, bottom: Color32) -> Color32 {
+    let a = f32::from(top.a()) / 255.0;
+    let ch = |t: u8, b: u8| (f32::from(t) + f32::from(b) * (1.0 - a)).round() as u8;
+    Color32::from_rgb(
+        ch(top.r(), bottom.r()),
+        ch(top.g(), bottom.g()),
+        ch(top.b(), bottom.b()),
+    )
+}
+
 impl Hex {
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self(Color32::from_rgb(r, g, b))
@@ -526,6 +554,38 @@ impl Theme {
     }
 
     /// Terminal background with the opacity setting applied.
+    /// Least contrast an icon or other graphic needs against its panel (WCAG's 3:1).
+    pub const ICON_CONTRAST: f32 = 3.0;
+
+    /// What an icon in a panel sits on: the panel fill over the window's chrome. For glass that
+    /// is the tint over the theme's own scene ground (the real desktop may differ).
+    pub fn panel_ground(&self) -> Color32 {
+        let chrome = if self.glass {
+            over(self.glass_tint.color(), self.scene_ground.color())
+        } else {
+            self.window_bg.color()
+        };
+        over(self.panel_fill.color(), chrome)
+    }
+
+    /// A tint as this theme draws it. A light theme darkens a colour too pale for its panel,
+    /// hue and saturation kept, until it reaches [`Self::ICON_CONTRAST`]; a dark theme draws
+    /// colours as they are. The user's own colour is kept in the file either way.
+    pub fn readable_icon(&self, c: Color32) -> Color32 {
+        if self.dark {
+            return c;
+        }
+        let ground = self.panel_ground();
+        let mut shown = c;
+        let mut f = 1.0_f32;
+        while contrast_ratio(shown, ground) < Self::ICON_CONTRAST && f > 0.05 {
+            f -= 0.02;
+            let scale = |v: u8| (f32::from(v) * f).round() as u8;
+            shown = Color32::from_rgb(scale(c.r()), scale(c.g()), scale(c.b()));
+        }
+        shown
+    }
+
     pub fn terminal_background(&self) -> Color32 {
         self.terminal_bg
             .color()
@@ -1095,5 +1155,51 @@ mod tests {
         assert!(!v.dark_mode);
         assert_eq!(v.panel_fill, light.panel_fill.color());
         assert_eq!(v.override_text_color, Some(light.text.color()));
+    }
+    #[test]
+    fn icon_tints_read_on_every_panel_and_light_themes_only_darken_them() {
+        for t in Theme::builtin() {
+            let ground = t.panel_ground();
+            for hex in crate::ui::icon_chooser::TINTS {
+                let c = crate::ui::icon_set::parse_color(hex).unwrap();
+                let shown = t.readable_icon(c);
+                let r = contrast_ratio(shown, ground);
+                assert!(
+                    r >= Theme::ICON_CONTRAST,
+                    "{}: tint {hex} shown as {shown:?} is {r:.2}:1 on {ground:?}",
+                    t.name
+                );
+                if t.dark {
+                    assert_eq!(shown, c, "{}: dark themes keep the tint", t.name);
+                } else {
+                    let (was, is) = (egui::ecolor::Hsva::from(c), egui::ecolor::Hsva::from(shown));
+                    assert!(is.v <= was.v, "{}: {hex} only gets darker", t.name);
+                    if was.s > 0.2 {
+                        let d = (is.h - was.h).abs().min(1.0 - (is.h - was.h).abs());
+                        assert!(
+                            d < 0.02,
+                            "{}: {hex} keeps its hue ({} vs {})",
+                            t.name,
+                            was.h,
+                            is.h
+                        );
+                    }
+                }
+            }
+            // The default icon colour and the folder count's text on its pill.
+            let r = contrast_ratio(t.accent_fg(), ground);
+            assert!(
+                r >= Theme::ICON_CONTRAST,
+                "{}: accent icons are {r:.2}:1",
+                t.name
+            );
+            let pill = super::over(t.widget_fill.color(), ground);
+            let r = contrast_ratio(t.text_dim.color(), pill);
+            assert!(r >= 4.5, "{}: the folder count is {r:.2}:1", t.name);
+        }
+        // A dark user colour on a light panel is already readable and stays as it is.
+        let light = Theme::aurora(false);
+        let navy_ish = Color32::from_rgb(40, 40, 120);
+        assert_eq!(light.readable_icon(navy_ish), navy_ish);
     }
 }

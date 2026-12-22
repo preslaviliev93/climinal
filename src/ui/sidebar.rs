@@ -999,7 +999,7 @@ fn tree_row(
                 let color = style
                     .and_then(|s| s.color.as_deref())
                     .and_then(icon_set::parse_color)
-                    .unwrap_or(theme.accent_fg());
+                    .map_or(theme.accent_fg(), |c| theme.readable_icon(c));
                 icons.resolve(ui.ctx(), Some(chosen), ph::FOLDER).paint(
                     painter,
                     Pos2::new(x + 7.5, mid),
@@ -1028,7 +1028,7 @@ fn tree_row(
                 .icon_color
                 .as_deref()
                 .and_then(parse_hex)
-                .map_or(theme.accent_fg(), |c| c.color());
+                .map_or(theme.accent_fg(), |c| theme.readable_icon(c.color()));
             icons
                 .resolve(ui.ctx(), bookmark.icon.as_deref(), kind_icon(bookmark))
                 .paint(painter, Pos2::new(x + 7.5, mid), 15.0, color);

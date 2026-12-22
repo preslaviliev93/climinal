@@ -170,7 +170,7 @@ fn body(
             .color
             .as_deref()
             .and_then(icon_set::parse_color)
-            .unwrap_or(default_color);
+            .map_or(default_color, |c| theme.readable_icon(c));
         cache
             .resolve(ui.ctx(), d.icon.as_deref(), d.default_glyph)
             .paint(ui.painter(), rect.center(), 32.0, color);
@@ -269,7 +269,9 @@ fn tint_row(ui: &mut egui::Ui, d: &mut IconDialog, default_color: Color32, theme
             .color
             .as_deref()
             .is_some_and(|h| h.eq_ignore_ascii_case(hex));
-        ui.painter().circle_filled(rect.center(), 6.5, c);
+        // The swatch shows the tint as the theme will draw it.
+        ui.painter()
+            .circle_filled(rect.center(), 6.5, theme.readable_icon(c));
         if on || resp.hovered() {
             ui.painter().circle_stroke(
                 rect.center(),

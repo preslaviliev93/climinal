@@ -118,7 +118,7 @@ pub fn show(
                         .icon_color
                         .as_deref()
                         .and_then(parse_hex)
-                        .map_or(theme.accent_fg(), |c| c.color());
+                        .map_or(theme.accent_fg(), |c| theme.readable_icon(c.color()));
                     let drawn = inputs
                         .icons
                         .resolve(ui.ctx(), b.icon.as_deref(), kind_icon(b));

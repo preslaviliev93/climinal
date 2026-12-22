@@ -259,7 +259,8 @@ impl App {
                     icon,
                     icon_color: bookmark
                         .and_then(|b| b.icon_color.as_deref())
-                        .and_then(icon_set::parse_color),
+                        .and_then(icon_set::parse_color)
+                        .map(|c| theme.readable_icon(c)),
                     image,
                     title: pane.title(),
                     place: place.as_deref(),
