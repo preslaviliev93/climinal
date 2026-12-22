@@ -14,7 +14,7 @@ pub const DEFAULT_FOLDER: &str = "Imported";
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
     pub bookmark: Bookmark,
-    /// E.g. "uses ProxyJump (not supported yet)".
+    /// E.g. "uses ProxyCommand (not supported yet)".
     pub note: Option<String>,
 }
 
@@ -135,11 +135,14 @@ pub fn parse_ssh_config(text: &str, base: &Path, read: &dyn Fn(&Path) -> Option<
                 });
             b.forwards.extend(lines);
         }
+        // ProxyJump: `[user@]host[:port]`, comma-separated hops; aliases become bookmark names,
+        // which is how our `jump` names a bookmark (T11.2).
+        b.jump = get("proxyjump")
+            .filter(|v| !v.eq_ignore_ascii_case("none"))
+            .map(|v| v.trim().to_owned());
         let mut notes = Vec::new();
-        for (key, what) in [("proxyjump", "ProxyJump"), ("proxycommand", "ProxyCommand")] {
-            if get(key).is_some_and(|v| !v.eq_ignore_ascii_case("none")) {
-                notes.push(what);
-            }
+        if get("proxycommand").is_some_and(|v| !v.eq_ignore_ascii_case("none")) {
+            notes.push("ProxyCommand");
         }
         let note =
             (!notes.is_empty()).then(|| format!("uses {} (not supported yet)", notes.join(", ")));
@@ -760,7 +763,9 @@ Host *
             .iter()
             .find(|f| f.bookmark.name == "a.internal")
             .unwrap();
-        assert!(note.note.as_deref().unwrap().contains("ProxyJump"));
+        assert_eq!(note.note, None, "ProxyJump is taken over as the jump host");
+        assert_eq!(note.bookmark.jump.as_deref(), Some("bastion"));
+        assert_eq!(by("db").jump, None);
         assert_eq!(
             by("db").forwards,
             [

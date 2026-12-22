@@ -482,6 +482,7 @@ impl App {
                     None,
                     None,
                     Vec::new(),
+                    Vec::new(),
                 );
             }
             Some(Err(e)) => {
@@ -636,6 +637,7 @@ impl App {
         auto_reconnect: Option<bool>,
         remote_session: Option<String>,
         forwards: Vec<crate::transport::forward::Forward>,
+        jumps: Vec<ssh::Hop>,
     ) {
         let opts = SessionOptions {
             size: TermSize::new(80, 24),
@@ -652,6 +654,7 @@ impl App {
             auto_reconnect: auto_reconnect.unwrap_or(self.settings.ssh_auto_reconnect),
             remote_session: remote_session.clone(),
             forwards,
+            jumps,
         };
         let session = Session::spawn_ssh(&target, ssh, opts);
         let mut pane = Pane::new(session, Origin::Ssh(target), workspace::SSH_ICON);
@@ -824,7 +827,16 @@ impl App {
                 Ok(auth) => {
                     self.sidebar.clear_query();
                     self.record_recent(RecentEntry::ssh(&target.user, &target.host, target.port));
-                    self.open_ssh(ctx, target, auth, Place::NEW_TAB, None, None, Vec::new());
+                    self.open_ssh(
+                        ctx,
+                        target,
+                        auth,
+                        Place::NEW_TAB,
+                        None,
+                        None,
+                        Vec::new(),
+                        Vec::new(),
+                    );
                 }
                 Err(e) => {
                     self.quick_connect_error = Some((typed.clone(), e));

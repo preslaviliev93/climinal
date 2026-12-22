@@ -23,7 +23,7 @@ use crate::keys::catalog::KeySource;
 use crate::transport::probe::{self, Protocol};
 use crate::transport::shells;
 use crate::transport::ssh::{self, SshTarget};
-use crate::transport::ssh_auth::AuthMethod;
+use crate::transport::ssh_auth::{AuthMethod, AuthOptions};
 use crate::transport::telnet::{self, TelnetLogin, TelnetTarget};
 use crate::ui::bookmark_editor::{self, Editor, SecretEdit, TestState, key_source};
 use crate::ui::sidebar::{self, SidebarAction};
@@ -363,8 +363,7 @@ impl App {
     /// Opens `b` where `at` says. With saved secrets and a locked vault, asks for the master
     /// password first (once, for every bookmark waiting).
     pub(super) fn connect_bookmark(&mut self, ctx: &egui::Context, b: &Bookmark, at: Place) {
-        let wants_vault = b.kind != BookmarkKind::Local && (b.password_saved || b.passphrase_saved);
-        if wants_vault && self.vault_status() == Some(VaultStatus::Locked) {
+        if self.wants_vault(b) && self.vault_status() == Some(VaultStatus::Locked) {
             self.bookmark_pending.connects.push((b.id.clone(), at));
             if self.vault_dialog.is_none() {
                 self.vault_action(ctx, VaultAction::Unlock);
@@ -404,6 +403,126 @@ impl App {
         })
     }
 
+    /// How to log in to SSH bookmark `b`: its key and login order, and the password and
+    /// passphrase the vault has for it. `Err`: the user was told (and asked to unlock the
+    /// vault when that is what's missing).
+    fn ssh_auth_of(&mut self, ctx: &egui::Context, b: &Bookmark) -> Result<AuthOptions, ()> {
+        let key = b
+            .key
+            .as_deref()
+            .filter(|k| !k.trim().is_empty())
+            .map(key_source);
+        let mut auth = match self.auth_for(key.as_ref()) {
+            Ok(auth) => auth,
+            Err(e) => {
+                self.notify(ctx, e);
+                if self.vault_status() == Some(VaultStatus::Locked) {
+                    self.vault_action(ctx, VaultAction::Unlock);
+                }
+                return Err(());
+            }
+        };
+        if let Some(order) = b.auth_order.as_deref() {
+            let (order, _) = AuthMethod::parse_order(order);
+            if !order.is_empty() {
+                auth.order = order;
+            }
+        }
+        auth.saved.password = b
+            .password_saved
+            .then(|| self.secret(&b.id, Secret::Password))
+            .flatten();
+        // auth_for puts the chosen key first.
+        if key.is_some()
+            && b.passphrase_saved
+            && let (Some(spec), Some(secret)) =
+                (auth.keys.first(), self.secret(&b.id, Secret::Passphrase))
+        {
+            auth.saved.passphrase = Some((spec.clone(), secret));
+        }
+        Ok(auth)
+    }
+
+    /// The jump hosts of `b`, nearest first (T11.2): each name in `b.jump` is another SSH
+    /// bookmark (with its own login, and its own jump hosts before it) or `user@host[:port]`
+    /// (logged in with the default options). `Err` says which hop is wrong.
+    fn jump_hops(&mut self, ctx: &egui::Context, b: &Bookmark) -> Result<Vec<ssh::Hop>, String> {
+        let mut hops = Vec::new();
+        let mut seen = vec![b.id.clone()];
+        self.resolve_jumps(ctx, b.jump.as_deref().unwrap_or(""), &mut seen, &mut hops)?;
+        Ok(hops)
+    }
+
+    fn resolve_jumps(
+        &mut self,
+        ctx: &egui::Context,
+        spec: &str,
+        seen: &mut Vec<String>,
+        out: &mut Vec<ssh::Hop>,
+    ) -> Result<(), String> {
+        const MAX_HOPS: usize = 8;
+        for hop in spec.split(',').map(str::trim).filter(|h| !h.is_empty()) {
+            if out.len() >= MAX_HOPS {
+                return Err(format!("More than {MAX_HOPS} jump hosts"));
+            }
+            match self
+                .find_bookmark(hop)
+                .filter(|j| j.kind == BookmarkKind::Ssh)
+            {
+                Some(j) => {
+                    if seen.contains(&j.id) {
+                        return Err(format!("Jump host {hop:?} leads back to itself"));
+                    }
+                    seen.push(j.id.clone());
+                    self.resolve_jumps(ctx, j.jump.as_deref().unwrap_or(""), seen, out)?;
+                    let auth = self
+                        .ssh_auth_of(ctx, &j)
+                        .map_err(|()| format!("Jump host {hop:?}: its login is not available"))?;
+                    out.push(ssh::Hop {
+                        target: ssh_target_of(&j),
+                        auth,
+                    });
+                }
+                None => {
+                    let target = SshTarget::parse(hop, &ssh::default_user()).map_err(|e| {
+                        format!("Jump host {hop:?} is neither an SSH bookmark nor user@host: {e}")
+                    })?;
+                    let auth = self
+                        .auth_for(None)
+                        .map_err(|e| format!("Jump host {hop:?}: {e}"))?;
+                    out.push(ssh::Hop { target, auth });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether connecting `b` wants a secret from the vault: its own, or a jump host's.
+    fn wants_vault(&self, b: &Bookmark) -> bool {
+        fn saved(b: &Bookmark) -> bool {
+            b.kind != BookmarkKind::Local && (b.password_saved || b.passphrase_saved)
+        }
+        if saved(b) {
+            return true;
+        }
+        let mut seen = vec![b.id.clone()];
+        let mut queue: Vec<String> = jump_names(b);
+        while let Some(name) = queue.pop() {
+            let Some(j) = self.find_bookmark(&name) else {
+                continue;
+            };
+            if seen.contains(&j.id) || seen.len() > 9 {
+                continue;
+            }
+            if saved(&j) {
+                return true;
+            }
+            seen.push(j.id.clone());
+            queue.extend(jump_names(&j));
+        }
+        false
+    }
+
     /// Opens `b` with whatever secrets the vault has for it now.
     fn open_bookmark(&mut self, ctx: &egui::Context, b: &Bookmark, at: Place) {
         tracing::info!(kind = ?b.kind, "opening bookmark");
@@ -414,45 +533,17 @@ impl App {
             .flatten();
         match b.kind {
             BookmarkKind::Ssh => {
-                let user = match b.user.trim() {
-                    "" => ssh::default_user(),
-                    u => u.to_owned(),
+                let target = ssh_target_of(b);
+                let Ok(auth) = self.ssh_auth_of(ctx, b) else {
+                    return;
                 };
-                let target = SshTarget {
-                    user,
-                    host: b.host.trim().to_owned(),
-                    port: b.port().unwrap_or(22),
-                };
-                let key = b
-                    .key
-                    .as_deref()
-                    .filter(|k| !k.trim().is_empty())
-                    .map(key_source);
-                let mut auth = match self.auth_for(key.as_ref()) {
-                    Ok(auth) => auth,
+                let jumps = match self.jump_hops(ctx, b) {
+                    Ok(jumps) => jumps,
                     Err(e) => {
                         self.notify(ctx, e);
-                        if self.vault_status() == Some(VaultStatus::Locked) {
-                            self.vault_action(ctx, VaultAction::Unlock);
-                        }
                         return;
                     }
                 };
-                if let Some(order) = b.auth_order.as_deref() {
-                    let (order, _) = AuthMethod::parse_order(order);
-                    if !order.is_empty() {
-                        auth.order = order;
-                    }
-                }
-                auth.saved.password = password;
-                // auth_for puts the chosen key first.
-                if key.is_some()
-                    && b.passphrase_saved
-                    && let (Some(spec), Some(secret)) =
-                        (auth.keys.first(), self.secret(&b.id, Secret::Passphrase))
-                {
-                    auth.saved.passphrase = Some((spec.clone(), secret));
-                }
                 let remote_session = b
                     .persistent_shell
                     .then(|| self.remote_session_for(&b.id, at));
@@ -471,6 +562,7 @@ impl App {
                     b.auto_reconnect,
                     remote_session,
                     forwards,
+                    jumps,
                 );
             }
             BookmarkKind::Telnet => {
@@ -819,6 +911,31 @@ impl App {
             self.vault_action(ctx, action);
         }
     }
+}
+
+/// The SSH address of bookmark `b` (the Windows user name when it names none).
+fn ssh_target_of(b: &Bookmark) -> SshTarget {
+    let user = match b.user.trim() {
+        "" => ssh::default_user(),
+        u => u.to_owned(),
+    };
+    SshTarget {
+        user,
+        host: b.host.trim().to_owned(),
+        port: b.port().unwrap_or(22),
+    }
+}
+
+/// The names in a bookmark's `jump`, nearest first.
+fn jump_names(b: &Bookmark) -> Vec<String> {
+    b.jump
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]

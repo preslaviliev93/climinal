@@ -121,7 +121,7 @@ impl App {
                 let auth = self
                     .auth_for(None)
                     .unwrap_or_else(|_| super::auth_options(&self.settings));
-                self.open_ssh(ctx, target, auth, at, None, None, Vec::new());
+                self.open_ssh(ctx, target, auth, at, None, None, Vec::new(), Vec::new());
             }
         }
     }

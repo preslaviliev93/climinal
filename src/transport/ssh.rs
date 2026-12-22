@@ -107,6 +107,17 @@ pub struct SshOptions {
     pub remote_session: Option<String>,
     /// Port forwards started with every login (T11.1).
     pub forwards: Vec<forward::Forward>,
+    /// Jump hosts on the way to the target, in order (ProxyJump, T11.2): the first is reached
+    /// over TCP, each next one through a `direct-tcpip` channel of the one before, and the
+    /// target through the last. Each logs in with its own options.
+    pub jumps: Vec<Hop>,
+}
+
+/// One jump host (T11.2): its address and how to log in there.
+#[derive(Debug, Clone)]
+pub struct Hop {
+    pub target: SshTarget,
+    pub auth: AuthOptions,
 }
 
 /// A tmux/screen session name made safe for the server's shell: letters, digits, `-` and `_`.
@@ -410,7 +421,8 @@ async fn run(
     tunnels: &Tunnels,
 ) -> SessionEnd {
     let label = target.label();
-    info(sink, &format!("Connecting to {label}…"));
+    let route = jump_route(options);
+    info(sink, &format!("Connecting to {label}{route}…"));
     let mut size = size;
     let mut ever_connected = false;
     let mut attempt = 0;
@@ -449,8 +461,17 @@ async fn run(
             return SessionEnd::Exited(None);
         }
         sink.reconnecting();
-        info(sink, &format!("Reconnecting to {label}…"));
+        info(sink, &format!("Reconnecting to {label}{route}…"));
     }
+}
+
+/// " through a → b" for the terminal's connecting line, or "" without jump hosts.
+fn jump_route(options: &SshOptions) -> String {
+    if options.jumps.is_empty() {
+        return String::new();
+    }
+    let hops: Vec<String> = options.jumps.iter().map(|h| h.target.label()).collect();
+    format!(" through {}", hops.join(" → "))
 }
 
 /// Waits until `retry_at` or a reconnect request; `false` when the session is closed.
@@ -523,73 +544,42 @@ async fn connect_once(
     tunnels: &Tunnels,
 ) -> Outcome {
     let label = target.label();
-    // Keepalives are ours (see below): russh's would also run during the handshake, and
-    // break it while the user reads the host key question.
-    let config = Arc::new(client::Config::default());
-    let rejected = Arc::new(Mutex::new(None));
-    let asking = Arc::new(AtomicBool::new(false));
     let remotes = RemoteTargets::default();
-    let client = Client {
-        sink: Arc::clone(sink),
-        label: label.clone(),
-        host: target.host.clone(),
-        port: target.port,
-        known_hosts: KnownHosts::new(&options.known_hosts),
-        rejected: Arc::clone(&rejected),
-        asking: Arc::clone(&asking),
-        remotes: remotes.clone(),
-    };
-    let no_answer = || {
-        Outcome::Lost(format!(
-            "Cannot connect to {}:{}: no answer within {} s",
-            target.host,
-            target.port,
-            CONNECT_TIMEOUT.as_secs()
-        ))
-    };
-    let address = (target.host.as_str(), target.port);
-    let stream = match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(address)).await {
-        Ok(Ok(s)) => s,
-        Ok(Err(e)) => return Outcome::Lost(connect_error(target, &russh::Error::IO(e))),
-        Err(_) => return no_answer(),
-    };
-    let _ = stream.set_nodelay(true);
-    // The handshake gets the same time limit, not counting time the user spends on the
-    // host key question.
-    let handshake = client::connect_stream(config, stream, client);
-    tokio::pin!(handshake);
-    let mut waited = Duration::ZERO;
-    let tick = Duration::from_millis(250);
-    let result = loop {
-        tokio::select! {
-            result = &mut handshake => break result,
-            () = tokio::time::sleep(tick) => {
-                if !asking.load(Ordering::SeqCst) {
-                    waited += tick;
-                }
-                if waited >= CONNECT_TIMEOUT {
-                    return no_answer();
-                }
-            }
+    // The jump hosts first, each reached through the one before, then the target through the
+    // last of them. Their connections live as long as this one (`hops` is dropped with it).
+    let mut hops: Vec<client::Handle<Client>> = Vec::new();
+    for hop in &options.jumps {
+        let via = hops.last();
+        let remotes = RemoteTargets::default();
+        match login(
+            &hop.target,
+            &hop.auth,
+            via,
+            options,
+            sink,
+            remotes,
+            Role::Jump,
+        )
+        .await
+        {
+            Ok(h) => hops.push(h),
+            Err(outcome) => return outcome,
         }
-    };
-    let mut handle = match result {
-        Ok(h) => h,
-        Err(e) => {
-            if let Some(why) = rejected.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                return Outcome::End(SessionEnd::Error(why));
-            }
-            let why = connect_error(target, &e);
-            return if is_network(&e) {
-                Outcome::Lost(why)
-            } else {
-                Outcome::End(SessionEnd::Error(why))
-            };
-        }
-    };
-    if let Err(e) = ssh_auth::authenticate(&mut handle, target, &options.auth, sink).await {
-        return Outcome::End(SessionEnd::Error(e));
     }
+    let via = hops.last();
+    let handle = login(
+        target,
+        &options.auth,
+        via,
+        options,
+        sink,
+        remotes.clone(),
+        Role::Target,
+    );
+    let handle = match handle.await {
+        Ok(h) => h,
+        Err(outcome) => return outcome,
+    };
     let channel = match open_shell(&handle, *size, options.remote_session.as_deref()).await {
         Ok(c) => c,
         Err(e) => {
@@ -737,8 +727,170 @@ impl Drop for ForwardGuard<'_> {
     }
 }
 
-fn connect_error(target: &SshTarget, e: &russh::Error) -> String {
-    let place = format!("{}:{}", target.host, target.port);
+/// Whose connection `login` makes: the error messages name a jump host as such.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Target,
+    Jump,
+}
+
+impl Role {
+    /// "" or "jump host ", before the address.
+    fn who(self) -> &'static str {
+        match self {
+            Self::Target => "",
+            Self::Jump => "jump host ",
+        }
+    }
+}
+
+/// Connects to `target` (over TCP, or through a `direct-tcpip` channel of `via`), checks its
+/// host key and logs in. `Err` is how the session ends (or loses its connection).
+async fn login(
+    target: &SshTarget,
+    auth: &AuthOptions,
+    via: Option<&client::Handle<Client>>,
+    options: &SshOptions,
+    sink: &Arc<dyn Sink>,
+    remotes: RemoteTargets,
+    role: Role,
+) -> Result<client::Handle<Client>, Outcome> {
+    let who = role.who();
+    // Keepalives are ours (see the shell loop): russh's would also run during the handshake,
+    // and break it while the user reads the host key question.
+    let config = Arc::new(client::Config::default());
+    let rejected = Arc::new(Mutex::new(None));
+    let asking = Arc::new(AtomicBool::new(false));
+    let client = Client {
+        sink: Arc::clone(sink),
+        label: target.label(),
+        host: target.host.clone(),
+        port: target.port,
+        known_hosts: KnownHosts::new(&options.known_hosts),
+        rejected: Arc::clone(&rejected),
+        asking: Arc::clone(&asking),
+        remotes,
+    };
+    let no_answer = || {
+        Outcome::Lost(format!(
+            "Cannot connect to {who}{}:{}: no answer within {} s",
+            target.host,
+            target.port,
+            CONNECT_TIMEOUT.as_secs()
+        ))
+    };
+    let result = match via {
+        None => {
+            let address = (target.host.as_str(), target.port);
+            let connecting = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(address));
+            let stream = match connecting.await {
+                Ok(Ok(s)) => s,
+                Ok(Err(e)) => {
+                    return Err(Outcome::Lost(connect_error(
+                        target,
+                        role,
+                        &russh::Error::IO(e),
+                    )));
+                }
+                Err(_) => return Err(no_answer()),
+            };
+            let _ = stream.set_nodelay(true);
+            handshake(config, stream, client, &asking).await
+        }
+        Some(jump) => {
+            let opening = jump.channel_open_direct_tcpip(
+                target.host.clone(),
+                u32::from(target.port),
+                "127.0.0.1",
+                0,
+            );
+            let channel = match tokio::time::timeout(CONNECT_TIMEOUT, opening).await {
+                Ok(Ok(c)) => c,
+                Ok(Err(e)) => {
+                    return Err(Outcome::Lost(format!(
+                        "Cannot connect to {who}{}:{} through the jump host: {}",
+                        target.host,
+                        target.port,
+                        through_error(&e)
+                    )));
+                }
+                Err(_) => return Err(no_answer()),
+            };
+            handshake(config, channel.into_stream(), client, &asking).await
+        }
+    };
+    let mut handle = match result {
+        None => return Err(no_answer()),
+        Some(Ok(h)) => h,
+        Some(Err(e)) => {
+            if let Some(why) = rejected.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                return Err(Outcome::End(SessionEnd::Error(why)));
+            }
+            let why = connect_error(target, role, &e);
+            return Err(if is_network(&e) {
+                Outcome::Lost(why)
+            } else {
+                Outcome::End(SessionEnd::Error(why))
+            });
+        }
+    };
+    if let Err(e) = ssh_auth::authenticate(&mut handle, target, auth, sink).await {
+        let e = match role {
+            Role::Target => e,
+            Role::Jump => format!("Jump host {}: {e}", target.label()),
+        };
+        return Err(Outcome::End(SessionEnd::Error(e)));
+    }
+    Ok(handle)
+}
+
+/// The SSH handshake with the connect time limit, not counting time the user spends on the
+/// host key question. `None`: no answer in time.
+async fn handshake<S>(
+    config: Arc<client::Config>,
+    stream: S,
+    client: Client,
+    asking: &AtomicBool,
+) -> Option<Result<client::Handle<Client>, russh::Error>>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let handshake = client::connect_stream(config, stream, client);
+    tokio::pin!(handshake);
+    let mut waited = Duration::ZERO;
+    let tick = Duration::from_millis(250);
+    loop {
+        tokio::select! {
+            result = &mut handshake => return Some(result),
+            () = tokio::time::sleep(tick) => {
+                if !asking.load(Ordering::SeqCst) {
+                    waited += tick;
+                }
+                if waited >= CONNECT_TIMEOUT {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+/// Why a jump host could not open the channel to the next hop.
+fn through_error(e: &russh::Error) -> String {
+    use russh::ChannelOpenFailure as F;
+    match e {
+        russh::Error::ChannelOpenFailure(F::ConnectFailed) => {
+            "the jump host could not reach it".into()
+        }
+        russh::Error::ChannelOpenFailure(F::AdministrativelyProhibited) => {
+            "the jump host does not allow TCP forwarding (AllowTcpForwarding)".into()
+        }
+        russh::Error::ChannelOpenFailure(other) => format!("{other:?}"),
+        other => other.to_string(),
+    }
+}
+
+fn connect_error(target: &SshTarget, role: Role, e: &russh::Error) -> String {
+    let place = format!("{}{}:{}", role.who(), target.host, target.port);
     if let russh::Error::IO(io) = e {
         use std::io::ErrorKind;
         let why = match io.kind() {
@@ -854,6 +1006,8 @@ mod tests {
         key_logins: Vec<String>,
         /// Commands run instead of a shell (exec requests).
         execs: Vec<String>,
+        /// `direct-tcpip` channels asked for: (host, port).
+        tcpip_opens: Vec<(String, u32)>,
         /// Remote forwards asked for (`tcpip_forward`), and those cancelled again.
         forwards: Vec<(String, u32)>,
         cancelled: Vec<(String, u32)>,
@@ -981,16 +1135,38 @@ mod tests {
             reply: server::ChannelOpenHandle,
             _session: &mut Session,
         ) -> Result<(), Self::Error> {
+            self.seen
+                .lock()
+                .unwrap()
+                .tcpip_opens
+                .push((host.to_owned(), port));
             if host == "refused.example" {
                 reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
                 return Ok(());
             }
+            // `*.example` targets are pretended (a header line, then an echo); anything
+            // else is really connected to, as a jump host would (T11.2).
+            let real = if host.ends_with(".example") {
+                None
+            } else {
+                match TcpStream::connect((host, u16::try_from(port).unwrap_or(0))).await {
+                    Ok(s) => Some(s),
+                    Err(_) => {
+                        reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
+                        return Ok(());
+                    }
+                }
+            };
             self.tcpip.insert(channel.id());
             reply.accept().await;
             let header = format!("{host}:{port}\n");
             tokio::spawn(async move {
                 use tokio::io::{AsyncReadExt, AsyncWriteExt};
                 let mut stream = channel.into_stream();
+                if let Some(mut real) = real {
+                    let _ = tokio::io::copy_bidirectional(&mut stream, &mut real).await;
+                    return;
+                }
                 if stream.write_all(header.as_bytes()).await.is_err() {
                     return;
                 }
@@ -1240,6 +1416,7 @@ mod tests {
             auto_reconnect: false,
             remote_session: None,
             forwards: Vec::new(),
+            jumps: Vec::new(),
         };
         connect_opts(port, user, options)
     }
@@ -1945,6 +2122,7 @@ mod tests {
             auto_reconnect,
             remote_session: remote_session.map(str::to_owned),
             forwards,
+            jumps: Vec::new(),
         };
         let (transport, sink, scope) = connect_opts(cable.port, "tester", options);
         next_host_key(&sink).answer(HostKeyDecision::AcceptAndSave);
@@ -2020,6 +2198,7 @@ mod tests {
             auto_reconnect: true,
             remote_session: Some(name),
             forwards: Vec::new(),
+            jumps: Vec::new(),
         };
         let (transport, sink, _scope) = connect_opts(cable.port, &target.user, options);
         next_host_key(&sink).answer(HostKeyDecision::AcceptAndSave);
@@ -2399,6 +2578,137 @@ mod tests {
             seen.lock().unwrap().cancelled,
             [("localhost".to_owned(), 2222)]
         );
+    }
+
+    /// T11.2: a session through a jump host logs in at the jump host (its own key), then at
+    /// the target through a `direct-tcpip` channel; each failing hop is named.
+    #[test]
+    fn a_session_through_a_jump_host_opens_and_a_failing_hop_is_named() {
+        let (target_port, _target_seen, _) = start_server_on(0, &[MethodKind::Password]);
+        let (bastion_port, bastion_seen, _) =
+            start_server_with(0, &[MethodKind::PublicKey], vec![public("ed25519", "")]);
+        let dir = tempfile::tempdir().unwrap();
+        let known = dir.path().join("known_hosts");
+        let hop = |port| Hop {
+            target: SshTarget {
+                user: "tester".into(),
+                host: "127.0.0.1".into(),
+                port,
+            },
+            auth: with_keys(&["ed25519"]),
+        };
+        let options = |jumps| SshOptions {
+            known_hosts: known.clone(),
+            auth: no_keys(),
+            keepalive: None,
+            auto_reconnect: false,
+            remote_session: None,
+            forwards: Vec::new(),
+            jumps,
+        };
+
+        // Through the bastion: its host key and the target's are both asked about.
+        let (transport, sink, _scope) =
+            connect_opts(target_port, "tester", options(vec![hop(bastion_port)]));
+        let first = next_host_key(&sink);
+        assert_eq!(first.host, format!("127.0.0.1:{bastion_port}"));
+        first.answer(HostKeyDecision::AcceptOnce);
+        let second = next_host_key(&sink);
+        assert_eq!(second.host, format!("127.0.0.1:{target_port}"));
+        second.answer(HostKeyDecision::AcceptOnce);
+        let login = next_login(&sink).expect("the target's login");
+        assert!(
+            login.title.contains(&format!("127.0.0.1:{target_port}")),
+            "{}",
+            login.title
+        );
+        answer(&login, &["secret"]);
+        assert!(
+            sink.wait_for(WAIT, |r| r.connected),
+            "{}",
+            sink.output_text()
+        );
+        transport.write(b"one\r").unwrap();
+        wait_output(&sink, "ECHO:one");
+        assert!(
+            sink.output_text()
+                .contains(&format!("through tester@127.0.0.1:{bastion_port}")),
+            "{}",
+            sink.output_text()
+        );
+        assert_eq!(
+            bastion_seen.lock().unwrap().tcpip_opens,
+            [("127.0.0.1".to_owned(), u32::from(target_port))]
+        );
+        // The file panel's connection is the same handle, so it goes through the bastion too.
+        assert!(transport.connection().is_some());
+        transport.shutdown();
+        assert_eq!(wait_end(&sink), SessionEnd::Exited(None));
+
+        // No server at the jump host's address: the error names the jump host.
+        let dead = free_port();
+        let (_t, sink, _scope) = connect_opts(target_port, "tester", options(vec![hop(dead)]));
+        match wait_end(&sink) {
+            SessionEnd::Error(e) => {
+                assert!(e.contains(&format!("jump host 127.0.0.1:{dead}")), "{e}")
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // The jump host cannot reach the target.
+        let unreachable = SshTarget {
+            user: "tester".into(),
+            host: "refused.example".into(),
+            port: 22,
+        };
+        let (_t, sink, _scope) = {
+            let sink = RecordingSink::default();
+            let scope = TaskScope::new("ssh test");
+            let transport = SshTransport::start(
+                unreachable,
+                options(vec![hop(bastion_port)]),
+                TermSize::new(80, 24),
+                Arc::new(sink.clone()),
+                &scope,
+            );
+            (transport, sink, scope)
+        };
+        next_host_key(&sink).answer(HostKeyDecision::AcceptOnce);
+        match wait_end(&sink) {
+            SessionEnd::Error(e) => {
+                assert!(
+                    e.contains("refused.example:22 through the jump host"),
+                    "{e}"
+                );
+                assert!(e.contains("could not reach it"), "{e}");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // The login at a jump host that wants a password is cancelled: the error names it.
+        let (asking_port, _, _) = start_server_on(0, &[MethodKind::Password]);
+        let (_t, sink, _scope) = connect_opts(
+            target_port,
+            "tester",
+            options(vec![Hop {
+                auth: no_keys(),
+                ..hop(asking_port)
+            }]),
+        );
+        let login = next_login(&sink).expect("the jump host's login");
+        assert!(
+            login.title.contains(&format!("127.0.0.1:{asking_port}")),
+            "{}",
+            login.title
+        );
+        login.answer(None);
+        match wait_end(&sink) {
+            SessionEnd::Error(e) => assert!(
+                e.starts_with(&format!("Jump host tester@127.0.0.1:{asking_port}: ")),
+                "{e}"
+            ),
+            other => panic!("{other:?}"),
+        }
     }
 
     /// Keeps the test server running for manual and GUI checks:

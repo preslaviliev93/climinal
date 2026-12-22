@@ -599,6 +599,7 @@ mod tests {
                 auto_reconnect: false,
                 remote_session: None,
                 forwards: Vec::new(),
+                jumps: Vec::new(),
             },
             opts(),
         );

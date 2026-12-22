@@ -128,6 +128,10 @@ pub struct Bookmark {
     /// `R 2222:localhost:22`, `D 1080` (see `transport::forward::Forward::parse`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forwards: Vec<String>,
+    /// SSH jump hosts (ProxyJump, T11.2): the name of another SSH bookmark or
+    /// `user@host[:port]`, several separated by commas, nearest first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump: Option<String>,
     /// Keys this version doesn't know (written by a newer climinal), kept as they are.
     #[serde(flatten)]
     pub extra: toml::Table,
@@ -160,6 +164,7 @@ impl Bookmark {
             icon_color: None,
             favourite: false,
             forwards: Vec::new(),
+            jump: None,
             extra: toml::Table::new(),
         }
     }
@@ -860,6 +865,7 @@ auto_reconnect = false
 icon = "phosphor:hard-drives"
 icon_color = "#5ec8ff"
 forwards = ["L 8080:localhost:80", "D 1080"]
+jump = "bastion, ops@10.0.0.1:2200"
 added_by_a_newer_version = "kept"
 
 [[bookmark]]
@@ -895,6 +901,8 @@ start_dir = 'C:\work'
         assert!(web.password_saved && web.passphrase_saved);
         assert_eq!(web.forwards, ["L 8080:localhost:80", "D 1080"]);
         assert!(loaded[1].forwards.is_empty());
+        assert_eq!(web.jump.as_deref(), Some("bastion, ops@10.0.0.1:2200"));
+        assert_eq!(loaded[1].jump, None);
         assert_eq!(loaded[2].start_dir.as_deref(), Some(r"C:\work"));
         assert_eq!(
             secret_id(&web.id, Secret::Password),

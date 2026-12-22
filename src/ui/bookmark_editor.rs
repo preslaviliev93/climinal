@@ -74,6 +74,8 @@ pub struct Editor {
     port: String,
     /// SSH port forwards, one per line (`draft.forwards` joined).
     forwards: String,
+    /// SSH jump hosts (`draft.jump`), as typed.
+    jump: String,
     key: Option<KeySource>,
     password: Zeroizing<String>,
     forget_password: bool,
@@ -107,6 +109,7 @@ impl Editor {
         Self {
             port: draft.port.map(|p| p.to_string()).unwrap_or_default(),
             forwards: draft.forwards.join("\n"),
+            jump: draft.jump.clone().unwrap_or_default(),
             key: draft
                 .key
                 .as_deref()
@@ -168,6 +171,10 @@ impl Editor {
         } else {
             b.key = self.key.as_ref().map(key_text);
         }
+        b.jump = ssh
+            .then(|| self.jump.trim())
+            .filter(|j| !j.is_empty())
+            .map(str::to_owned);
         b.forwards = if ssh {
             self.forwards
                 .lines()
@@ -214,6 +221,11 @@ impl Editor {
         if b.name.trim().is_empty() && b.kind != BookmarkKind::Local && b.host.trim().is_empty() {
             out.push((Field::Name, "Give it a name".to_owned()));
         }
+        if b.kind == BookmarkKind::Ssh
+            && let Some(why) = jump_problem(&self.jump, &b.name)
+        {
+            out.push((Field::Jump, why));
+        }
         if b.kind == BookmarkKind::Ssh {
             let lines: Vec<String> = self.forwards.lines().map(str::to_owned).collect();
             let (_, bad) = crate::transport::forward::Forward::parse_lines(&lines);
@@ -231,6 +243,29 @@ enum Field {
     Host,
     Port,
     Forwards,
+    Jump,
+}
+
+/// What is wrong with a jump host line: a hop that looks like an address but isn't one, or
+/// the bookmark itself. A bare word is a bookmark name, checked when connecting.
+fn jump_problem(jump: &str, own_name: &str) -> Option<String> {
+    for hop in jump.split(',').map(str::trim) {
+        if hop.is_empty() {
+            if jump.trim().is_empty() {
+                return None;
+            }
+            return Some("An empty hop between commas".to_owned());
+        }
+        if hop.eq_ignore_ascii_case(own_name.trim()) {
+            return Some("A bookmark cannot jump through itself".to_owned());
+        }
+        if hop.contains(['@', ':'])
+            && let Err(e) = crate::transport::ssh::SshTarget::parse(hop, "user")
+        {
+            return Some(format!("{hop:?}: {e}"));
+        }
+    }
+    None
 }
 
 /// A bookmark's `key` text as a key source: `vault:<name>`, else a file (`~` = home).
@@ -588,6 +623,17 @@ fn left_column(
     dialog::labeled(ui, "User", theme, |ui| {
         text(ui, &mut ed.draft.user, hint, width)
     });
+    if kind == BookmarkKind::Ssh {
+        dialog::labeled(ui, "Jump host", theme, |ui| {
+            text(
+                ui,
+                &mut ed.jump,
+                "A bookmark's name, or user@host[:port]; commas for several",
+                width,
+            )
+        });
+        field_error(ui, ed, problems, Field::Jump, theme);
+    }
 
     ui.add_space(8.0);
     dialog::section(ui, "Login", theme);
@@ -1117,6 +1163,36 @@ mod tests {
         );
         ed.draft.kind = BookmarkKind::Telnet;
         assert!(ed.bookmark().forwards.is_empty() && ed.problems().is_empty());
+        // Jump hosts (T11.2): kept as typed, trimmed; SSH only; checked where it can be.
+        let mut jumping = full_ssh();
+        jumping.jump = Some("bastion, ops@10.0.0.1:2200".into());
+        let mut ed = Editor::edit(&jumping);
+        assert_eq!(ed.jump, "bastion, ops@10.0.0.1:2200");
+        ed.jump = "  bastion, ops@10.0.0.1:2200  ".into();
+        assert_eq!(ed.bookmark(), jumping);
+        assert!(ed.problems().is_empty());
+        for (bad, why) in [
+            ("web-1", "itself"),
+            ("bastion,,other", "empty hop"),
+            ("ops@10.0.0.1:99999", "port"),
+            ("@host", "user"),
+        ] {
+            ed.jump = bad.into();
+            let problems = ed.problems();
+            assert_eq!(problems.len(), 1, "{bad}: {problems:?}");
+            assert_eq!(problems[0].0, Field::Jump);
+            assert!(
+                problems[0].1.to_lowercase().contains(why),
+                "{bad}: {}",
+                problems[0].1
+            );
+        }
+        ed.jump = String::new();
+        assert_eq!(ed.bookmark().jump, None);
+        ed.jump = "bastion".into();
+        ed.draft.kind = BookmarkKind::Telnet;
+        assert_eq!(ed.bookmark().jump, None);
+        assert!(ed.problems().is_empty());
     }
 
     #[test]
