@@ -6,6 +6,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- The command palette's match scoring no longer overflows in debug builds when a query matches the first character of an entry (T11.5).
+
 ## [1.2.0] - 2026-12-22
 
 ### Added

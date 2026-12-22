@@ -78,7 +78,7 @@ pub fn score(query: &str, text: &str) -> Option<i32> {
             if i == 0 {
                 score += 10;
             }
-            if last == Some(i - 1) {
+            if last.is_some_and(|l| l + 1 == i) {
                 score += 20;
             }
             last = Some(i);
