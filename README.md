@@ -48,6 +48,8 @@ into one window, and leaves the rest out.
   dividers, zoom and keyboard navigation.
 - **MultiExec**: type once into several panes, all tabs, or only the panes you tick.
 - **MultiPaste**: paste one script into the sessions you choose, with optional Enter and delay.
+- **Snippets**: saved commands in folders, with `{placeholders}` asked for when they run, into
+  the focused pane or the panes you pick; import and export as a file.
 - Selection, copy on select, right-click paste, clickable links, configurable scrollback.
 - Nine colour schemes (Solarized, Gruvbox, Dracula, Nord, One Dark, Tokyo Night and more), your
   own schemes from TOML (Alacritty theme files work as they are), any installed monospaced font.
@@ -72,6 +74,11 @@ into one window, and leaves the rest out.
   scrollback.
 - **Persistent remote shells**: optionally run the session inside `tmux` or `screen` on the server
   and reattach to it after a dropped connection.
+- **Port forwarding**: local, remote and SOCKS5 (`-L`, `-R`, `-D`) forwards per bookmark, started
+  with the session and back after a reconnect, with a tunnel manager that shows their state and
+  traffic and switches them on and off.
+- **Jump hosts**: reach a server through one or more bastions (ProxyJump), each with its own login;
+  the file panel goes through the same route.
 - A key manager that lists, generates (Ed25519, RSA 4096), imports and exports SSH keys.
 - Telnet for switches, routers and other devices, with automatic login at custom device prompts.
 
@@ -88,7 +95,8 @@ into one window, and leaves the rest out.
 
 - Bookmarks for SSH, Telnet and local shells in nested folders, with search as you type,
   drag and drop, and any of over 1,000 icons in your own colour (or your own image).
-- Import from your OpenSSH `~/.ssh/config`, PuTTY saved sessions or a MobaXterm export.
+- Import from your OpenSSH `~/.ssh/config` (hosts, keys, forwards and ProxyJump), PuTTY saved
+  sessions or a MobaXterm export.
 - The whole workspace (tabs, split layouts, names) is restored at the next start.
 
 <p align="center">
@@ -161,6 +169,7 @@ Start climinal and you get your default shell in the first tab. From there:
 | Zoom the focused pane | Ctrl+Shift+Z |
 | MultiExec on / off | Ctrl+Shift+I |
 | MultiPaste | Ctrl+Shift+Alt+V |
+| Snippets | Ctrl+Shift+S |
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V (Ctrl+C copies when text is selected) |
 | Font size | Ctrl+= / Ctrl+- / Ctrl+0 |
 | Bookmarks sidebar / file panel | Ctrl+Shift+B / Ctrl+Shift+F |

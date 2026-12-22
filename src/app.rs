@@ -8,6 +8,7 @@ mod multi_paste;
 mod panes;
 mod restore;
 mod settings;
+mod snippets;
 pub use settings::wanted_backdrop;
 
 use std::path::PathBuf;
@@ -128,6 +129,9 @@ pub struct App {
     key_manager: Option<KeyManager>,
     /// "Tunnels…" (the port forwards of every SSH session), while open.
     tunnel_manager: Option<crate::ui::tunnels::TunnelManager>,
+    /// Command snippets (`snippets.toml`, T11.3) and their dialog while open.
+    snippets: crate::config::snippets::Snippets,
+    snippet_dialog: Option<crate::ui::snippets::SnippetsDialog>,
     /// Key generation or import running in the background.
     key_job: Option<mpsc::Receiver<keys::KeyJob>>,
     /// Questions from sessions (host keys, logins), shown one at a time.
@@ -199,6 +203,9 @@ enum FilePick {
     IconImage,
     /// A MobaXterm sessions export to import.
     MobaXterm,
+    /// A snippets file (`snippets.toml`) to merge in, or where to save ours.
+    ImportSnippets,
+    ExportSnippets,
     /// Where to save a public key.
     ExportPublicKey {
         name: String,
@@ -391,6 +398,10 @@ impl App {
             .as_ref()
             .map(|p| crate::config::recent::Recent::load(&p.recent_file()))
             .unwrap_or_default();
+        let snippets = paths
+            .as_ref()
+            .map(|p| crate::config::snippets::Snippets::load(&p.snippets_file()))
+            .unwrap_or_default();
         let prefs = settings::Prefs::new(transparent, keymap_problems.clone());
         let mut app = Self {
             settings,
@@ -421,6 +432,8 @@ impl App {
             keys: KeyCatalog::default(),
             key_manager: None,
             tunnel_manager: None,
+            snippets,
+            snippet_dialog: None,
             key_job: None,
             questions: Default::default(),
             show_sidebar: true,
@@ -919,6 +932,11 @@ impl App {
                 if ui.button("SSH keys…").clicked() {
                     open_keys = true;
                 }
+                let snippets = egui::Button::new("Snippets…")
+                    .shortcut_text(self.keymap.label(Action::Snippets).unwrap_or_default());
+                if ui.add(snippets).clicked() {
+                    self.open_snippets();
+                }
                 if ui.button("Tunnels…").clicked() {
                     self.tunnel_manager = Some(Default::default());
                 }
@@ -1361,6 +1379,7 @@ impl App {
             Action::ToggleMultiExec => self.toggle_multi_exec(ctx),
             Action::MultiPaste => self.open_multi_paste(),
             Action::OpenSettings => self.open_settings(None),
+            Action::Snippets => self.open_snippets(),
             Action::EqualizePanes => {
                 if let Some(t) = self.workspace.active_mut() {
                     t.panes.equalize();
@@ -2005,6 +2024,7 @@ impl App {
         // The vault dialog goes on top: the key manager can ask for an unlock.
         self.key_manager_dialog(&ctx, &theme);
         self.tunnel_dialog(&ctx, &theme);
+        self.snippets_dialog(&ctx, &theme);
         self.vault_dialog(&ctx, &theme);
         self.transfers_tick(&ctx, &theme);
         self.edits_tick(&ctx);
@@ -2346,6 +2366,18 @@ impl App {
                 documents,
                 None,
             ),
+            FilePick::ImportSnippets => (
+                "Import snippets",
+                ("Snippets", &["toml"][..]),
+                documents.clone(),
+                None,
+            ),
+            FilePick::ExportSnippets => (
+                "Export the snippets",
+                ("Snippets", &["toml"][..]),
+                documents.clone(),
+                Some("climinal-snippets.toml".to_owned()),
+            ),
             FilePick::IconImage => (
                 "Choose an image for the icon",
                 ("Images", &["png", "jpg", "jpeg", "ico"][..]),
@@ -2422,6 +2454,8 @@ impl App {
             FilePick::BookmarkKey => self.editor_key_picked(ctx, path),
             FilePick::IconImage => self.icon_image_picked(ctx, path),
             FilePick::MobaXterm => self.import_file_picked(ctx, path),
+            FilePick::ImportSnippets => self.snippets_import_picked(ctx, path),
+            FilePick::ExportSnippets => self.snippets_export_picked(ctx, &path),
             FilePick::BrowseKey => {
                 self.keys.add_file(ctx, path.clone());
                 self.quick_key = Some(KeySource::File(path));

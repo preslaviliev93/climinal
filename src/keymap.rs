@@ -44,6 +44,8 @@ pub enum Action {
     MultiPaste,
     /// Open the settings window.
     OpenSettings,
+    /// Open the snippets dialog (T11.3).
+    Snippets,
 }
 
 impl Action {
@@ -74,6 +76,7 @@ impl Action {
             "toggle_multi_exec" => Self::ToggleMultiExec,
             "multi_paste" => Self::MultiPaste,
             "open_settings" => Self::OpenSettings,
+            "snippets" => Self::Snippets,
             _ => {
                 let n: u8 = name.strip_prefix("tab_")?.parse().ok()?;
                 return (1..=9).contains(&n).then_some(Self::GoToTab(n));
@@ -348,6 +351,8 @@ mod tests {
             (Key::M, ctrl_shift, Action::EqualizePanes),
             (Key::I, ctrl_shift, Action::ToggleMultiExec),
             (Key::V, ctrl_shift | Modifiers::ALT, Action::MultiPaste),
+            (Key::S, ctrl_shift, Action::Snippets),
+            (Key::Comma, ctrl, Action::OpenSettings),
         ];
         for (key, mods, action) in cases {
             assert_eq!(map.lookup(key, mods), Some(action), "{key:?} {mods:?}");

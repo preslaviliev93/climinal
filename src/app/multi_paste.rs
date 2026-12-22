@@ -25,6 +25,12 @@ pub(super) struct PasteRun {
 impl App {
     pub(super) fn open_multi_paste(&mut self) {
         let text = clipboard_text().unwrap_or_default();
+        self.open_multi_paste_with(text, None);
+    }
+
+    /// The MultiPaste dialog with `text` in it; `enter` overrides the saved "Enter after" choice
+    /// (a snippet brings its own).
+    pub(super) fn open_multi_paste_with(&mut self, text: String, enter: Option<bool>) {
         let active = self.workspace.active_index();
         let groups = self
             .workspace
@@ -59,7 +65,11 @@ impl App {
                 }
             })
             .collect();
-        self.multi_paste = Some(MultiPaste::new(text, groups, self.paste_options.clone()));
+        let mut options = self.paste_options.clone();
+        if let Some(enter) = enter {
+            options.enter = enter;
+        }
+        self.multi_paste = Some(MultiPaste::new(text, groups, options));
     }
 
     pub(super) fn multi_paste_dialog(&mut self, ctx: &egui::Context, theme: &Theme) {

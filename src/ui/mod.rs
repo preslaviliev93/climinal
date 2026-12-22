@@ -19,6 +19,7 @@ pub mod multi_paste;
 pub mod panes;
 pub mod settings_window;
 pub mod sidebar;
+pub mod snippets;
 pub mod start_page;
 pub mod tabs;
 pub mod theme;

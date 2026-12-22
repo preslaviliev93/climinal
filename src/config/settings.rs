@@ -126,6 +126,7 @@ pub const DEFAULT_KEYBINDINGS: &[(&str, &str)] = &[
     ("toggle_multi_exec", "Ctrl+Shift+I"),
     ("multi_paste", "Ctrl+Shift+Alt+V"),
     ("open_settings", "Ctrl+,"),
+    ("snippets", "Ctrl+Shift+S"),
 ];
 
 impl Default for Settings {

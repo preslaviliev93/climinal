@@ -5,6 +5,7 @@ pub mod bookmarks;
 pub mod import;
 pub mod recent;
 pub mod settings;
+pub mod snippets;
 
 use std::path::{Path, PathBuf};
 
@@ -86,6 +87,11 @@ impl Paths {
     /// The recent connections, for the start page.
     pub fn recent_file(&self) -> PathBuf {
         self.config_dir.join("recent.toml")
+    }
+
+    /// Command snippets (T11.3).
+    pub fn snippets_file(&self) -> PathBuf {
+        self.config_dir.join("snippets.toml")
     }
 
     /// SSH host keys the user trusted (OpenSSH format), unless `known_hosts_file` is set.
