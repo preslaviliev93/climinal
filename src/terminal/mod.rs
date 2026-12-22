@@ -458,6 +458,16 @@ impl Session {
         self.transport.ssh_connection()
     }
 
+    /// SSH: the session's port forwards (T11.1); `None` for other transports.
+    pub fn tunnels(&self) -> Option<crate::transport::forward::Tunnels> {
+        self.transport.tunnels()
+    }
+
+    /// SSH: switches, adds or removes a forward.
+    pub fn tunnel(&self, cmd: crate::transport::forward::TunnelCommand) {
+        self.transport.tunnel(cmd);
+    }
+
     /// Programs running in this session besides its shell (see [`Transport::running_programs`]).
     pub fn running_programs(&self) -> Vec<String> {
         if matches!(self.state, SessionState::Running) {

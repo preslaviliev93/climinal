@@ -16,7 +16,9 @@ use russh::keys::{HashAlg, PublicKeyOrCertificate};
 use russh::{ChannelMsg, Disconnect, Pty};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
+use super::forward::{self, RemoteTargets, SshOpener, TunnelCommand, Tunnels};
 use super::known_hosts::{HostKeyStatus, KnownHosts};
 use super::ssh_auth::{self, AuthOptions};
 use super::{
@@ -83,6 +85,8 @@ enum Command {
     Resize(TermSize),
     /// Reconnect now (when disconnected).
     Reconnect,
+    /// Switch, add or remove a port forward (T11.1).
+    Tunnel(TunnelCommand),
     Close,
 }
 
@@ -101,6 +105,8 @@ pub struct SshOptions {
     /// Run the shell inside this tmux (or screen) session, created or attached on every
     /// login, so it outlives a dropped connection (T7.2). See [`persistent_shell_command`].
     pub remote_session: Option<String>,
+    /// Port forwards started with every login (T11.1).
+    pub forwards: Vec<forward::Forward>,
 }
 
 /// A tmux/screen session name made safe for the server's shell: letters, digits, `-` and `_`.
@@ -146,6 +152,8 @@ pub type Connection = Arc<client::Handle<Client>>;
 pub struct SshTransport {
     commands: mpsc::UnboundedSender<Command>,
     connection: Arc<Mutex<Option<Connection>>>,
+    /// The port forwards and their state (shared with the tunnel manager).
+    tunnels: Tunnels,
 }
 
 impl SshTransport {
@@ -160,8 +168,10 @@ impl SshTransport {
         let (tx, rx) = mpsc::unbounded_channel();
         let connection = Arc::new(Mutex::new(None));
         let slot = Arc::clone(&connection);
+        let tunnels = Tunnels::new(options.forwards.clone());
+        let forwards = tunnels.clone();
         scope.spawn("ssh", async move {
-            let end = run(&target, &options, size, &sink, rx, &slot).await;
+            let end = run(&target, &options, size, &sink, rx, &slot, &forwards).await;
             match &end {
                 SessionEnd::Error(e) => {
                     tracing::info!(target = %target.label(), error = %e, "ssh session failed");
@@ -176,6 +186,7 @@ impl SshTransport {
         Self {
             commands: tx,
             connection,
+            tunnels,
         }
     }
 
@@ -192,6 +203,12 @@ impl SshTransport {
 impl Transport for SshTransport {
     fn ssh_connection(&self) -> Option<Connection> {
         self.connection()
+    }
+    fn tunnels(&self) -> Option<Tunnels> {
+        Some(self.tunnels.clone())
+    }
+    fn tunnel(&self, cmd: TunnelCommand) {
+        let _ = self.commands.send(Command::Tunnel(cmd));
     }
     fn write(&self, data: &[u8]) -> Result<()> {
         self.commands
@@ -225,6 +242,8 @@ pub struct Client {
     rejected: Arc<Mutex<Option<String>>>,
     /// Set while the user is deciding about the host key (pauses the handshake timeout).
     asking: Arc<AtomicBool>,
+    /// The remote forwards of this connection: where a `forwarded-tcpip` channel goes.
+    remotes: RemoteTargets,
 }
 
 impl Client {
@@ -329,6 +348,43 @@ impl client::Handler for Client {
         self.sink.feed(crlf(banner).as_bytes());
         Ok(())
     }
+
+    /// A connection to a remote forward's port on the server: carried to its target here.
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        connected_address: &str,
+        connected_port: u32,
+        originator_address: &str,
+        originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        match self.remotes.lookup(connected_address, connected_port) {
+            Some((host, port, stats)) => {
+                tracing::debug!(
+                    target = %self.label,
+                    from = %format!("{originator_address}:{originator_port}"),
+                    to = %format!("{host}:{port}"),
+                    "remote forward connection"
+                );
+                reply.accept().await;
+                tokio::spawn(forward::serve_forwarded(
+                    channel.into_stream(),
+                    host,
+                    port,
+                    stats,
+                ));
+            }
+            None => {
+                tracing::info!(target = %self.label, connected_port, "forwarded channel for no forward of ours");
+                reply
+                    .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                    .await;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Bare `\n` → `\r\n`, for text shown in the terminal.
@@ -351,6 +407,7 @@ async fn run(
     sink: &Arc<dyn Sink>,
     mut commands: mpsc::UnboundedReceiver<Command>,
     slot: &Slot,
+    tunnels: &Tunnels,
 ) -> SessionEnd {
     let label = target.label();
     info(sink, &format!("Connecting to {label}…"));
@@ -367,6 +424,7 @@ async fn run(
             &mut commands,
             slot,
             &mut connected,
+            tunnels,
         )
         .await;
         *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -387,7 +445,7 @@ async fn run(
         tracing::info!(target = %label, reason = %why, attempt, auto = options.auto_reconnect, "ssh connection lost");
         sink.feed(format!("\r\n\x1b[31m{why}\x1b[0m\r\n").as_bytes());
         sink.disconnected(why, retry_at);
-        if !wait_to_reconnect(retry_at, &mut commands, &mut size).await {
+        if !wait_to_reconnect(retry_at, &mut commands, &mut size, tunnels).await {
             return SessionEnd::Exited(None);
         }
         sink.reconnecting();
@@ -400,7 +458,10 @@ async fn wait_to_reconnect(
     retry_at: Option<Instant>,
     commands: &mut mpsc::UnboundedReceiver<Command>,
     size: &mut TermSize,
+    tunnels: &Tunnels,
 ) -> bool {
+    // Forwards switched while disconnected are noted; they start with the next login.
+    let idle = (RemoteTargets::default(), CancellationToken::new());
     let timer = async {
         match retry_at {
             Some(at) => tokio::time::sleep_until(at.into()).await,
@@ -416,6 +477,9 @@ async fn wait_to_reconnect(
                 Some(Command::Resize(s)) => *size = s,
                 // Nothing to type into while disconnected.
                 Some(Command::Input(_)) => {}
+                Some(Command::Tunnel(cmd)) => {
+                    tunnels.apply::<SshOpener>(cmd, None, &idle.0, &idle.1);
+                }
                 Some(Command::Close) | None => return false,
             },
         }
@@ -447,6 +511,7 @@ fn is_network(e: &russh::Error) -> bool {
 }
 
 /// Connects, logs in and runs the shell until something ends it.
+#[allow(clippy::too_many_arguments)] // the run loop's state, shared across reconnects
 async fn connect_once(
     target: &SshTarget,
     options: &SshOptions,
@@ -455,6 +520,7 @@ async fn connect_once(
     commands: &mut mpsc::UnboundedReceiver<Command>,
     slot: &Slot,
     connected: &mut bool,
+    tunnels: &Tunnels,
 ) -> Outcome {
     let label = target.label();
     // Keepalives are ours (see below): russh's would also run during the handshake, and
@@ -462,6 +528,7 @@ async fn connect_once(
     let config = Arc::new(client::Config::default());
     let rejected = Arc::new(Mutex::new(None));
     let asking = Arc::new(AtomicBool::new(false));
+    let remotes = RemoteTargets::default();
     let client = Client {
         sink: Arc::clone(sink),
         label: label.clone(),
@@ -470,6 +537,7 @@ async fn connect_once(
         known_hosts: KnownHosts::new(&options.known_hosts),
         rejected: Arc::clone(&rejected),
         asking: Arc::clone(&asking),
+        remotes: remotes.clone(),
     };
     let no_answer = || {
         Outcome::Lost(format!(
@@ -538,6 +606,29 @@ async fn connect_once(
     *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&handle));
     *connected = true;
     sink.connected();
+    // The port forwards live as long as this connection: the guard stops them with it.
+    let forwards = ForwardGuard {
+        tunnels,
+        token: CancellationToken::new(),
+    };
+    let opener = SshOpener(Arc::clone(&handle));
+    tunnels.start_all(&opener, &remotes, &forwards.token);
+    if !tunnels.is_empty() {
+        let report = tunnels.clone();
+        let sink_for = Arc::clone(sink);
+        let token = forwards.token.clone();
+        tokio::spawn(async move {
+            // Give the listeners a moment, then say in the terminal what failed.
+            tokio::select! {
+                () = token.cancelled() => {}
+                () = tokio::time::sleep(Duration::from_millis(400)) => {
+                    for p in report.problems() {
+                        info(&sink_for, &format!("Port forward {p}"));
+                    }
+                }
+            }
+        });
+    }
 
     let (mut reader, writer) = channel.split();
     let mut exit_status = None;
@@ -608,6 +699,9 @@ async fn connect_once(
                         .await;
                 }
                 Some(Command::Reconnect) => {}
+                Some(Command::Tunnel(cmd)) => {
+                    tunnels.apply(cmd, Some(&opener), &remotes, &forwards.token);
+                }
                 Some(Command::Close) | None => {
                     let _ = writer.close().await;
                     let _ = handle
@@ -627,6 +721,19 @@ async fn connect_once(
         // dropped connection (or unanswered keepalives) on others.
         (None, None) if handle.is_closed() => Outcome::Lost(format!("Connection to {label} lost")),
         (None, None) => Outcome::End(SessionEnd::Exited(None)),
+    }
+}
+
+/// Stops a connection's forwards when it ends, however it ends.
+struct ForwardGuard<'a> {
+    tunnels: &'a Tunnels,
+    token: CancellationToken,
+}
+
+impl Drop for ForwardGuard<'_> {
+    fn drop(&mut self) {
+        self.token.cancel();
+        self.tunnels.stop_all("connection lost");
     }
 }
 
@@ -747,6 +854,11 @@ mod tests {
         key_logins: Vec<String>,
         /// Commands run instead of a shell (exec requests).
         execs: Vec<String>,
+        /// Remote forwards asked for (`tcpip_forward`), and those cancelled again.
+        forwards: Vec<(String, u32)>,
+        cancelled: Vec<(String, u32)>,
+        /// One handle per connection served, to open channels from the server side.
+        handles: Vec<server::Handle>,
     }
 
     /// A small SSH server: user `tester`, password `secret`. Its "shell" greets, echoes what it
@@ -759,6 +871,8 @@ mod tests {
         authorized: Vec<russh::keys::PublicKey>,
         /// The line typed so far (each connection has its own copy of the handler).
         line: String,
+        /// Forwarded channels: their data is for the echo task, not the "shell".
+        tcpip: std::collections::HashSet<ChannelId>,
     }
 
     impl TestServer {
@@ -855,6 +969,75 @@ mod tests {
             Ok(())
         }
 
+        /// A local forward's channel: the server side "connects" by echoing what it gets,
+        /// after a first line that names the target, so a test sees where it went.
+        async fn channel_open_direct_tcpip(
+            &mut self,
+            channel: Channel<Msg>,
+            host: &str,
+            port: u32,
+            _originator: &str,
+            _originator_port: u32,
+            reply: server::ChannelOpenHandle,
+            _session: &mut Session,
+        ) -> Result<(), Self::Error> {
+            if host == "refused.example" {
+                reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
+                return Ok(());
+            }
+            self.tcpip.insert(channel.id());
+            reply.accept().await;
+            let header = format!("{host}:{port}\n");
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut stream = channel.into_stream();
+                if stream.write_all(header.as_bytes()).await.is_err() {
+                    return;
+                }
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = stream.read(&mut buf).await {
+                    if n == 0 || stream.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            Ok(())
+        }
+
+        async fn tcpip_forward(
+            &mut self,
+            address: &str,
+            port: &mut u32,
+            _session: &mut Session,
+        ) -> Result<bool, Self::Error> {
+            if *port == 1 {
+                return Ok(false); // "privileged": refused
+            }
+            if *port == 0 {
+                *port = 40_000;
+            }
+            self.seen
+                .lock()
+                .unwrap()
+                .forwards
+                .push((address.to_owned(), *port));
+            Ok(true)
+        }
+
+        async fn cancel_tcpip_forward(
+            &mut self,
+            address: &str,
+            port: u32,
+            _session: &mut Session,
+        ) -> Result<bool, Self::Error> {
+            self.seen
+                .lock()
+                .unwrap()
+                .cancelled
+                .push((address.to_owned(), port));
+            Ok(true)
+        }
+
         async fn pty_request(
             &mut self,
             _channel: ChannelId,
@@ -912,6 +1095,9 @@ mod tests {
             data: &[u8],
             session: &mut Session,
         ) -> Result<(), Self::Error> {
+            if self.tcpip.contains(&channel) {
+                return Ok(());
+            }
             // A tiny line-based shell: echo keys, act on Enter.
             for &byte in data {
                 if byte != b'\r' {
@@ -980,6 +1166,7 @@ mod tests {
             methods: methods.to_vec(),
             authorized,
             line: String::new(),
+            tcpip: Default::default(),
         };
         let rt = crate::runtime::handle();
         let listener = rt
@@ -990,8 +1177,10 @@ mod tests {
             while let Ok((socket, _)) = listener.accept().await {
                 let config = Arc::clone(&config);
                 let handler = server.clone();
+                let seen = Arc::clone(&handler.seen);
                 tokio::spawn(async move {
                     if let Ok(session) = server::run_stream(config, socket, handler).await {
+                        seen.lock().unwrap().handles.push(session.handle());
                         let _ = session.await;
                     }
                 });
@@ -1050,6 +1239,7 @@ mod tests {
             keepalive: None,
             auto_reconnect: false,
             remote_session: None,
+            forwards: Vec::new(),
         };
         connect_opts(port, user, options)
     }
@@ -1727,15 +1917,34 @@ mod tests {
         TaskScope,
         Arc<std::sync::Mutex<Seen>>,
     ) {
+        connected_through_cable_forwarding(auto_reconnect, known_hosts, remote_session, &[])
+    }
+
+    /// The same, with port forwards (OpenSSH-style lines).
+    fn connected_through_cable_forwarding(
+        auto_reconnect: bool,
+        known_hosts: &std::path::Path,
+        remote_session: Option<&str>,
+        forwards: &[String],
+    ) -> (
+        Cable,
+        SshTransport,
+        RecordingSink,
+        TaskScope,
+        Arc<std::sync::Mutex<Seen>>,
+    ) {
         let (server_port, seen, _) =
             start_server_with(0, &[MethodKind::PublicKey], vec![public("ed25519", "")]);
         let cable = Cable::new(server_port);
+        let (forwards, bad) = forward::Forward::parse_lines(forwards);
+        assert!(bad.is_empty(), "{bad:?}");
         let options = SshOptions {
             known_hosts: known_hosts.to_path_buf(),
             auth: with_keys(&["ed25519"]),
             keepalive: Some(Duration::from_millis(300)),
             auto_reconnect,
             remote_session: remote_session.map(str::to_owned),
+            forwards,
         };
         let (transport, sink, scope) = connect_opts(cable.port, "tester", options);
         next_host_key(&sink).answer(HostKeyDecision::AcceptAndSave);
@@ -1810,6 +2019,7 @@ mod tests {
             keepalive: Some(Duration::from_millis(300)),
             auto_reconnect: true,
             remote_session: Some(name),
+            forwards: Vec::new(),
         };
         let (transport, sink, _scope) = connect_opts(cable.port, &target.user, options);
         next_host_key(&sink).answer(HostKeyDecision::AcceptAndSave);
@@ -1944,6 +2154,251 @@ mod tests {
         assert!(sink.wait_for(WAIT, |r| r.disconnects.len() == 2));
         transport.shutdown();
         assert_eq!(wait_end(&sink), SessionEnd::Exited(None));
+    }
+
+    fn free_port() -> u16 {
+        let rt = crate::runtime::handle();
+        rt.block_on(async {
+            let l = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .unwrap();
+            l.local_addr().unwrap().port()
+        })
+    }
+
+    /// Waits until every forward of the transport is in `want` (Listening, Stopped, …).
+    fn wait_tunnels(transport: &SshTransport, want: impl Fn(&forward::TunnelStatus) -> bool) {
+        let tunnels = transport.tunnels().expect("an SSH transport has tunnels");
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let snapshot = tunnels.snapshot();
+            if !snapshot.is_empty() && snapshot.iter().all(|t| want(&t.status)) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "forwards stuck at {snapshot:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Connects to a forwarded port, sends `text`, and returns what came back (up to `n` bytes).
+    async fn through(port: u16, text: &[u8], n: usize) -> Vec<u8> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        s.write_all(text).await.unwrap();
+        let mut out = Vec::new();
+        let mut buf = [0u8; 1024];
+        while out.len() < n {
+            let got = tokio::time::timeout(WAIT, s.read(&mut buf))
+                .await
+                .unwrap()
+                .unwrap();
+            if got == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..got]);
+        }
+        out
+    }
+
+    /// T11.1: a local forward and a SOCKS5 proxy carry connections to the server side, stop
+    /// with a dropped connection, and come back with it; closing the tab closes them.
+    #[test]
+    fn local_and_dynamic_forwards_work_and_follow_the_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let (local, socks) = (free_port(), free_port());
+        let lines = [
+            format!("L {local}:target.example:80"),
+            format!("D {socks}"),
+            "R 1:localhost:22".to_owned(), // the server refuses port 1
+        ];
+        let (cable, transport, sink, _scope, _seen) =
+            connected_through_cable_forwarding(true, &dir.path().join("known_hosts"), None, &lines);
+        let tunnels = transport.tunnels().unwrap();
+        wait_tunnels(&transport, |s| {
+            !matches!(
+                s,
+                forward::TunnelStatus::Starting | forward::TunnelStatus::Off
+            )
+        });
+        let snapshot = tunnels.snapshot();
+        assert_eq!(snapshot[0].status, forward::TunnelStatus::Listening);
+        assert_eq!(snapshot[1].status, forward::TunnelStatus::Listening);
+        assert!(
+            matches!(&snapshot[2].status, forward::TunnelStatus::Failed(e) if e.contains("refused")),
+            "{:?}",
+            snapshot[2]
+        );
+        assert_eq!(tunnels.problems().len(), 1);
+        // The failure is also told in the terminal.
+        wait_output(&sink, "Port forward");
+
+        let rt = crate::runtime::handle();
+        // Local: the server side names the target, then echoes.
+        let got = rt.block_on(through(local, b"hello", "target.example:80\nhello".len()));
+        assert_eq!(got, b"target.example:80\nhello");
+        // Dynamic: a SOCKS5 CONNECT to a name reaches it by name.
+        let got = rt.block_on(async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut s = TcpStream::connect(("127.0.0.1", socks)).await.unwrap();
+            s.write_all(&[5, 1, 0]).await.unwrap();
+            let mut hello = [0u8; 2];
+            s.read_exact(&mut hello).await.unwrap();
+            assert_eq!(hello, [5, 0]);
+            let mut req = vec![5, 1, 0, 3, 10];
+            req.extend_from_slice(b"db.example");
+            req.extend_from_slice(&5432u16.to_be_bytes());
+            s.write_all(&req).await.unwrap();
+            let mut reply = [0u8; 10];
+            s.read_exact(&mut reply).await.unwrap();
+            assert_eq!(reply[..2], [5, 0], "{reply:?}");
+            s.write_all(b"q").await.unwrap();
+            let mut out = Vec::new();
+            let mut buf = [0u8; 256];
+            while out.len() < "db.example:5432\nq".len() {
+                let n = s.read(&mut buf).await.unwrap();
+                assert!(n > 0);
+                out.extend_from_slice(&buf[..n]);
+            }
+            out
+        });
+        assert_eq!(got, b"db.example:5432\nq");
+        let v = tunnels.snapshot();
+        assert_eq!(v[0].connections, 1);
+        assert_eq!(v[0].up, 5);
+        assert_eq!(v[1].connections, 1);
+
+        // The connection drops: the listeners close with it, and open again on reconnect.
+        cable.cut();
+        assert!(sink.wait_for(WAIT, |r| !r.disconnects.is_empty()));
+        wait_tunnels(&transport, |s| {
+            matches!(
+                s,
+                forward::TunnelStatus::Stopped(_) | forward::TunnelStatus::Failed(_)
+            )
+        });
+        assert!(
+            rt.block_on(TcpStream::connect(("127.0.0.1", local)))
+                .is_err()
+        );
+        cable.restore();
+        assert!(
+            sink.wait_for(Duration::from_secs(15), |r| r.connects == 2),
+            "{}",
+            sink.output_text()
+        );
+        wait_tunnels(&transport, |s| {
+            !matches!(
+                s,
+                forward::TunnelStatus::Starting | forward::TunnelStatus::Stopped(_)
+            )
+        });
+        let got = rt.block_on(through(local, b"again", "target.example:80\nagain".len()));
+        assert_eq!(got, b"target.example:80\nagain");
+
+        // Switched off from the tunnel manager: the port closes; on again: it listens.
+        transport.tunnel(forward::TunnelCommand::Enable(0, false));
+        let deadline = Instant::now() + WAIT;
+        while rt
+            .block_on(TcpStream::connect(("127.0.0.1", local)))
+            .is_ok()
+        {
+            assert!(Instant::now() < deadline, "the listener stayed open");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        transport.tunnel(forward::TunnelCommand::Enable(0, true));
+        wait_tunnels(&transport, |s| {
+            !matches!(s, forward::TunnelStatus::Starting)
+        });
+        let got = rt.block_on(through(local, b"on", "target.example:80\non".len()));
+        assert_eq!(got, b"target.example:80\non");
+
+        // Closing the tab closes the forwards.
+        transport.shutdown();
+        assert_eq!(wait_end(&sink), SessionEnd::Exited(None));
+        let deadline = Instant::now() + WAIT;
+        while rt
+            .block_on(TcpStream::connect(("127.0.0.1", local)))
+            .is_ok()
+        {
+            assert!(
+                Instant::now() < deadline,
+                "the listener outlived the session"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// T11.1: a remote forward is asked of the server; a connection the server opens on it
+    /// reaches the local port named, and ports the server was not asked for are refused.
+    #[test]
+    fn a_remote_forward_reaches_a_local_port_from_the_server() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let rt = crate::runtime::handle();
+        // A local service: answers "LOCAL:" + what it gets.
+        let listener = rt
+            .block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))
+            .unwrap();
+        let local = listener.local_addr().unwrap().port();
+        rt.spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 256];
+                    while let Ok(n) = s.read(&mut buf).await {
+                        if n == 0 {
+                            break;
+                        }
+                        let mut out = b"LOCAL:".to_vec();
+                        out.extend_from_slice(&buf[..n]);
+                        if s.write_all(&out).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let lines = [format!("R 2222:127.0.0.1:{local}")];
+        let (_cable, transport, _sink, _scope, seen) = connected_through_cable_forwarding(
+            false,
+            &dir.path().join("known_hosts"),
+            None,
+            &lines,
+        );
+        wait_tunnels(&transport, |s| *s == forward::TunnelStatus::Listening);
+        assert_eq!(
+            seen.lock().unwrap().forwards,
+            [("localhost".to_owned(), 2222)]
+        );
+        let handle = seen.lock().unwrap().handles.last().cloned().unwrap();
+        let answer = rt.block_on(async {
+            let mut channel = handle
+                .channel_open_forwarded_tcpip("localhost", 2222, "10.0.0.9", 5555)
+                .await
+                .expect("the client accepts its own forward");
+            channel.data(&b"ping"[..]).await.unwrap();
+            loop {
+                match channel.wait().await {
+                    Some(ChannelMsg::Data { data }) => break data.to_vec(),
+                    Some(_) => continue,
+                    None => panic!("the channel closed without an answer"),
+                }
+            }
+        });
+        assert_eq!(answer, b"LOCAL:ping");
+        // A port the client never asked for is refused.
+        let refused = rt.block_on(handle.channel_open_forwarded_tcpip("localhost", 9, "x", 1));
+        assert!(refused.is_err());
+        // Removing the forward cancels it on the server.
+        transport.tunnel(forward::TunnelCommand::Remove(0));
+        let deadline = Instant::now() + WAIT;
+        while seen.lock().unwrap().cancelled.is_empty() {
+            assert!(Instant::now() < deadline, "the forward was not cancelled");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            seen.lock().unwrap().cancelled,
+            [("localhost".to_owned(), 2222)]
+        );
     }
 
     /// Keeps the test server running for manual and GUI checks:

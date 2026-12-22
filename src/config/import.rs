@@ -115,14 +115,28 @@ pub fn parse_ssh_config(text: &str, base: &Path, read: &dyn Fn(&Path) -> Option<
             .filter(|&p| p != 22 && p != 0);
         b.key = get("identityfile").map(|k| tokens(&k, alias));
         b.folder = DEFAULT_FOLDER.to_owned();
-        let mut notes = Vec::new();
-        for (key, what) in [
-            ("proxyjump", "ProxyJump"),
-            ("proxycommand", "ProxyCommand"),
-            ("localforward", "LocalForward"),
-            ("remoteforward", "RemoteForward"),
-            ("dynamicforward", "DynamicForward"),
+        // Forwards add up over every matching block, like OpenSSH's; `port host:hostport`
+        // becomes our `L port:host:hostport` line (T11.1).
+        for (key, letter) in [
+            ("localforward", 'L'),
+            ("remoteforward", 'R'),
+            ("dynamicforward", 'D'),
         ] {
+            let lines = blocks
+                .iter()
+                .filter(|b| {
+                    !b.is_match && (b.patterns.is_empty() || host_matches(&b.patterns, alias))
+                })
+                .flat_map(|b| &b.options)
+                .filter(|(k, _)| k == key)
+                .map(|(_, v)| {
+                    let spec: Vec<&str> = v.split_whitespace().collect();
+                    format!("{letter} {}", spec.join(":"))
+                });
+            b.forwards.extend(lines);
+        }
+        let mut notes = Vec::new();
+        for (key, what) in [("proxyjump", "ProxyJump"), ("proxycommand", "ProxyCommand")] {
             if get(key).is_some_and(|v| !v.eq_ignore_ascii_case("none")) {
                 notes.push(what);
             }
@@ -167,8 +181,17 @@ fn collect_blocks(
             }
             "include" => {}
             _ => {
-                if let (Some(block), Some(first)) = (blocks.last_mut(), args.into_iter().next()) {
-                    block.options.push((key, first));
+                if let Some(block) = blocks.last_mut()
+                    && !args.is_empty()
+                {
+                    // Forwards are two words (`port host:hostport`); every other option is
+                    // its first word.
+                    let value = if key.ends_with("forward") {
+                        args.join(" ")
+                    } else {
+                        args.into_iter().next().unwrap_or_default()
+                    };
+                    block.options.push((key, value));
                 }
             }
         }
@@ -676,6 +699,10 @@ Host db
   hostname=db.example.com
   IdentityFile "~/.ssh/my key"
   IdentityFile ~/.ssh/second
+  LocalForward 5432 localhost:5432
+  LocalForward 127.0.0.2:8080 web:80
+  RemoteForward 2222 localhost:22
+  DynamicForward 1080
 Host *.internal !secret.internal
   User ops
 Host a.internal secret.internal
@@ -734,6 +761,19 @@ Host *
             .find(|f| f.bookmark.name == "a.internal")
             .unwrap();
         assert!(note.note.as_deref().unwrap().contains("ProxyJump"));
+        assert_eq!(
+            by("db").forwards,
+            [
+                "L 5432:localhost:5432",
+                "L 127.0.0.2:8080:web:80",
+                "R 2222:localhost:22",
+                "D 1080"
+            ]
+        );
+        for line in &by("db").forwards {
+            crate::transport::forward::Forward::parse(line).unwrap();
+        }
+        assert!(by("gateway").forwards.is_empty());
         assert!(scan.skipped.iter().any(|s| s.contains("wildcard")));
         assert!(scan.skipped.iter().any(|s| s.contains("Match")));
     }

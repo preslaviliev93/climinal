@@ -124,6 +124,10 @@ pub struct Bookmark {
     /// Listed on the start page.
     #[serde(default, skip_serializing_if = "is_false")]
     pub favourite: bool,
+    /// SSH port forwards, one per line in OpenSSH's form: `L 8080:localhost:80`,
+    /// `R 2222:localhost:22`, `D 1080` (see `transport::forward::Forward::parse`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forwards: Vec<String>,
     /// Keys this version doesn't know (written by a newer climinal), kept as they are.
     #[serde(flatten)]
     pub extra: toml::Table,
@@ -155,6 +159,7 @@ impl Bookmark {
             icon: None,
             icon_color: None,
             favourite: false,
+            forwards: Vec::new(),
             extra: toml::Table::new(),
         }
     }
@@ -854,6 +859,7 @@ persistent_shell = true
 auto_reconnect = false
 icon = "phosphor:hard-drives"
 icon_color = "#5ec8ff"
+forwards = ["L 8080:localhost:80", "D 1080"]
 added_by_a_newer_version = "kept"
 
 [[bookmark]]
@@ -887,6 +893,8 @@ start_dir = 'C:\work'
         );
         assert_eq!(web.key.as_deref(), Some("vault:deploy-key"));
         assert!(web.password_saved && web.passphrase_saved);
+        assert_eq!(web.forwards, ["L 8080:localhost:80", "D 1080"]);
+        assert!(loaded[1].forwards.is_empty());
         assert_eq!(loaded[2].start_dir.as_deref(), Some(r"C:\work"));
         assert_eq!(
             secret_id(&web.id, Secret::Password),

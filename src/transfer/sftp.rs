@@ -249,6 +249,7 @@ pub(crate) mod tests {
             keepalive: None,
             auto_reconnect: false,
             remote_session: None,
+            forwards: Vec::new(),
         };
         let sink = RecordingSink::default();
         let scope = crate::runtime::TaskScope::new("sftp test");

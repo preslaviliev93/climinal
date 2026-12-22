@@ -37,6 +37,9 @@ pub struct HeaderView<'a> {
     pub receives: Option<bool>,
     pub unencrypted: bool,
     pub state: TabState,
+    /// Something is wrong while the session runs (a port forward failed): a warning dot with
+    /// this text as its tooltip.
+    pub warning: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -202,13 +205,30 @@ pub fn header(
         x += 14.0;
     }
     let dot = match view.state {
-        TabState::Running => None,
+        TabState::Running => view.warning.as_ref().map(|_| theme.warning.color()),
         TabState::Connecting => Some(theme.warning.color()),
         TabState::Disconnected | TabState::Error => Some(theme.danger.color()),
         TabState::Exited => Some(theme.text_faint.color()),
     };
     if let Some(color) = dot {
-        p.circle_filled(Pos2::new(x + 3.0, rect.center().y), 3.0, color);
+        let c = Pos2::new(x + 3.0, rect.center().y);
+        p.circle_filled(c, 3.0, color);
+        let tip = match (&view.state, &view.warning) {
+            (TabState::Running, Some(w)) => Some(w.clone()),
+            (TabState::Connecting, _) => Some("Connecting…".to_owned()),
+            (TabState::Disconnected, _) => Some("Disconnected".to_owned()),
+            (TabState::Error, _) => Some("Ended with an error".to_owned()),
+            (TabState::Exited, _) => Some("Exited".to_owned()),
+            _ => None,
+        };
+        if let Some(tip) = tip {
+            ui.interact(
+                Rect::from_center_size(c, Vec2::splat(12.0)),
+                id.with("dot"),
+                Sense::hover(),
+            )
+            .on_hover_text(tip);
+        }
         x += 10.0;
     }
     let title_rect = Rect::from_min_max(
@@ -464,6 +484,7 @@ mod tests {
             image: None,
             title: "a long title that does not fit in the header at all, not even close",
             place: None,
+            warning: None,
             focused: false,
             zoomed: false,
             can_zoom: true,
@@ -577,6 +598,7 @@ mod tests {
                 keepalive: None,
                 auto_reconnect: false,
                 remote_session: None,
+                forwards: Vec::new(),
             },
             opts(),
         );
@@ -725,6 +747,7 @@ mod tests {
                 image: None,
                 title,
                 place,
+                warning: None,
                 focused: true,
                 zoomed: false,
                 can_zoom: false,

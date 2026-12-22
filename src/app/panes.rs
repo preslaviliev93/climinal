@@ -121,7 +121,7 @@ impl App {
                 let auth = self
                     .auth_for(None)
                     .unwrap_or_else(|_| super::auth_options(&self.settings));
-                self.open_ssh(ctx, target, auth, at, None, None);
+                self.open_ssh(ctx, target, auth, at, None, None, Vec::new());
             }
         }
     }
@@ -256,6 +256,11 @@ impl App {
                     None => (pane.icon, None),
                 };
                 let place = pane_place(pane);
+                let warning = pane.session.tunnels().and_then(|t| {
+                    let problems = t.problems();
+                    (!problems.is_empty())
+                        .then(|| format!("Port forward failed:\n{}", problems.join("\n")))
+                });
                 let view = HeaderView {
                     icon,
                     icon_color: bookmark
@@ -271,6 +276,7 @@ impl App {
                     receives: multi.on.then(|| multi.receives(pid, true)),
                     unencrypted: matches!(pane.origin, Origin::Telnet(_)),
                     state: pane.state(),
+                    warning,
                 };
                 if let Some(a) = pane_ui::header(ui, pid, h, &view, theme) {
                     actions.push(a);
@@ -517,5 +523,49 @@ pub(super) fn pane_place(pane: &Pane) -> Option<String> {
             .cwd
             .clone()
             .or_else(|| profile.cmd.cwd.as_ref().map(|c| c.display().to_string())),
+    }
+}
+
+impl App {
+    /// "Tunnels…": the port forwards of every SSH session, with switches (T11.1).
+    pub(super) fn tunnel_dialog(&mut self, ctx: &egui::Context, theme: &Theme) {
+        use crate::ui::tunnels::{self, Action, SessionTunnels};
+        let Some(state) = self.tunnel_manager.as_mut() else {
+            return;
+        };
+        let sessions: Vec<SessionTunnels> = self
+            .workspace
+            .tabs()
+            .iter()
+            .flat_map(|tab| tab.panes.iter())
+            .filter_map(|(_, pane)| {
+                let tunnels = pane.session.tunnels()?;
+                Some(SessionTunnels {
+                    session: pane.session.id,
+                    title: pane.title().to_owned(),
+                    place: pane_place(pane).unwrap_or_default(),
+                    connected: pane.session.state == SessionState::Running,
+                    tunnels: tunnels.snapshot(),
+                })
+            })
+            .collect();
+        let Some(action) = tunnels::show(ctx, state, &sessions, theme) else {
+            return;
+        };
+        match action {
+            Action::Close => self.tunnel_manager = None,
+            Action::Tunnel { session, cmd } => {
+                if let Some(pane) = self
+                    .workspace
+                    .tabs()
+                    .iter()
+                    .flat_map(|tab| tab.panes.iter())
+                    .map(|(_, p)| p)
+                    .find(|p| p.session.id == session)
+                {
+                    pane.session.tunnel(cmd);
+                }
+            }
+        }
     }
 }

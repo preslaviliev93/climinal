@@ -11,6 +11,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Pane headers say where the pane is after its title: `user@host` for SSH, the host for Telnet, the folder a local shell reported (OSC 7) or was started in (T10.4).
 - A dot after a tab's title when one of its panes printed output while the tab was in the background; it clears when the tab is shown. The bell mark keeps precedence (T10.4).
 - Motion: a dialog fades in, a new tab grows to its width, the pane focus ring fades from the old pane to the new one; all of it, hovers and switches included, follows Windows' "Animation effects" setting and is off when that is (T10.8).
+- SSH port forwarding (T11.1): a bookmark's "Port forwards" field takes OpenSSH-style lines, one per line: `8080:localhost:80` (local, `L` optional), `R 2222:localhost:22` (remote) and `D 1080` (a SOCKS5 proxy). They start with the session, stop when the connection drops and come back with it, and close with the tab. **Tunnels…** in the `…` menu lists every open SSH session's forwards with their state and traffic, switches them off and on, removes them and adds new ones for the rest of the session. A forward that cannot start (port in use, the server refuses) is reported in the terminal and as a warning dot in the pane header; the session itself stays up. Importing an `ssh_config` now brings its `LocalForward`, `RemoteForward` and `DynamicForward` lines along.
 
 ### Changed
 - The active tab's accent mark runs the tab's full width (T10.4).

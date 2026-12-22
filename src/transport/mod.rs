@@ -1,6 +1,7 @@
 //! Byte pipes between a terminal and whatever runs behind it (local PTY, SSH, Telnet).
 //! The UI never knows which one it talks to. See docs/ARCHITECTURE.md → "Core abstraction".
 
+pub mod forward;
 pub mod known_hosts;
 pub mod local;
 pub mod probe;
@@ -310,6 +311,12 @@ pub trait Transport: Send + Sync {
     fn ssh_connection(&self) -> Option<ssh::Connection> {
         None
     }
+    /// SSH: the session's port forwards (T11.1). `None` for other transports.
+    fn tunnels(&self) -> Option<forward::Tunnels> {
+        None
+    }
+    /// SSH: switches, adds or removes a forward.
+    fn tunnel(&self, _cmd: forward::TunnelCommand) {}
 }
 
 #[cfg(test)]

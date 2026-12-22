@@ -126,6 +126,8 @@ pub struct App {
     /// Keys in `~/.ssh` and the vault.
     keys: KeyCatalog,
     key_manager: Option<KeyManager>,
+    /// "Tunnels…" (the port forwards of every SSH session), while open.
+    tunnel_manager: Option<crate::ui::tunnels::TunnelManager>,
     /// Key generation or import running in the background.
     key_job: Option<mpsc::Receiver<keys::KeyJob>>,
     /// Questions from sessions (host keys, logins), shown one at a time.
@@ -418,6 +420,7 @@ impl App {
             quick_key: None,
             keys: KeyCatalog::default(),
             key_manager: None,
+            tunnel_manager: None,
             key_job: None,
             questions: Default::default(),
             show_sidebar: true,
@@ -471,7 +474,15 @@ impl App {
                     auth.keys.retain(|k| !k.same(&key));
                     auth.keys.insert(0, key);
                 }
-                app.open_ssh(&cc.egui_ctx, target, auth, Place::NEW_TAB, None, None);
+                app.open_ssh(
+                    &cc.egui_ctx,
+                    target,
+                    auth,
+                    Place::NEW_TAB,
+                    None,
+                    None,
+                    Vec::new(),
+                );
             }
             Some(Err(e)) => {
                 app.open_local(&cc.egui_ctx, first, Place::NEW_TAB);
@@ -615,6 +626,7 @@ impl App {
 
     /// Opens an SSH session where `at` says, its shell in tmux/screen session
     /// `remote_session` if given (persistent shell, T7.2).
+    #[allow(clippy::too_many_arguments)] // the bookmark's parts; a struct would only rename them
     fn open_ssh(
         &mut self,
         ctx: &egui::Context,
@@ -623,6 +635,7 @@ impl App {
         at: Place,
         auto_reconnect: Option<bool>,
         remote_session: Option<String>,
+        forwards: Vec<crate::transport::forward::Forward>,
     ) {
         let opts = SessionOptions {
             size: TermSize::new(80, 24),
@@ -638,6 +651,7 @@ impl App {
                 .then(|| std::time::Duration::from_secs(self.settings.ssh_keepalive_secs)),
             auto_reconnect: auto_reconnect.unwrap_or(self.settings.ssh_auto_reconnect),
             remote_session: remote_session.clone(),
+            forwards,
         };
         let session = Session::spawn_ssh(&target, ssh, opts);
         let mut pane = Pane::new(session, Origin::Ssh(target), workspace::SSH_ICON);
@@ -810,7 +824,7 @@ impl App {
                 Ok(auth) => {
                     self.sidebar.clear_query();
                     self.record_recent(RecentEntry::ssh(&target.user, &target.host, target.port));
-                    self.open_ssh(ctx, target, auth, Place::NEW_TAB, None, None);
+                    self.open_ssh(ctx, target, auth, Place::NEW_TAB, None, None, Vec::new());
                 }
                 Err(e) => {
                     self.quick_connect_error = Some((typed.clone(), e));
@@ -892,6 +906,9 @@ impl App {
                 );
                 if ui.button("SSH keys…").clicked() {
                     open_keys = true;
+                }
+                if ui.button("Tunnels…").clicked() {
+                    self.tunnel_manager = Some(Default::default());
                 }
                 let settings = egui::Button::new("Settings…")
                     .shortcut_text(self.keymap.label(Action::OpenSettings).unwrap_or_default());
@@ -1975,6 +1992,7 @@ impl App {
         self.run_pastes(&ctx);
         // The vault dialog goes on top: the key manager can ask for an unlock.
         self.key_manager_dialog(&ctx, &theme);
+        self.tunnel_dialog(&ctx, &theme);
         self.vault_dialog(&ctx, &theme);
         self.transfers_tick(&ctx, &theme);
         self.edits_tick(&ctx);

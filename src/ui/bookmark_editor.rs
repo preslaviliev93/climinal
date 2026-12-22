@@ -72,6 +72,8 @@ pub struct Editor {
     draft: Bookmark,
     is_new: bool,
     port: String,
+    /// SSH port forwards, one per line (`draft.forwards` joined).
+    forwards: String,
     key: Option<KeySource>,
     password: Zeroizing<String>,
     forget_password: bool,
@@ -104,6 +106,7 @@ impl Editor {
     fn from_draft(draft: Bookmark, is_new: bool) -> Self {
         Self {
             port: draft.port.map(|p| p.to_string()).unwrap_or_default(),
+            forwards: draft.forwards.join("\n"),
             key: draft
                 .key
                 .as_deref()
@@ -165,6 +168,16 @@ impl Editor {
         } else {
             b.key = self.key.as_ref().map(key_text);
         }
+        b.forwards = if ssh {
+            self.forwards
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect()
+        } else {
+            Vec::new()
+        };
         if !network {
             b.host.clear();
             b.port = None;
@@ -201,6 +214,13 @@ impl Editor {
         if b.name.trim().is_empty() && b.kind != BookmarkKind::Local && b.host.trim().is_empty() {
             out.push((Field::Name, "Give it a name".to_owned()));
         }
+        if b.kind == BookmarkKind::Ssh {
+            let lines: Vec<String> = self.forwards.lines().map(str::to_owned).collect();
+            let (_, bad) = crate::transport::forward::Forward::parse_lines(&lines);
+            if let Some((line, why)) = bad.first() {
+                out.push((Field::Forwards, format!("{line:?}: {why}")));
+            }
+        }
         out
     }
 }
@@ -210,6 +230,7 @@ enum Field {
     Name,
     Host,
     Port,
+    Forwards,
 }
 
 /// A bookmark's `key` text as a key source: `vault:<name>`, else a file (`~` = home).
@@ -442,7 +463,9 @@ fn columns(
         column(ui, width, 10.0, |ui| {
             left_column(ui, ed, app, problems, focus, width, theme);
         });
-        column(ui, width, 10.0, |ui| right_column(ui, ed, width, theme));
+        column(ui, width, 10.0, |ui| {
+            right_column(ui, ed, problems, width, theme)
+        });
     });
 }
 
@@ -583,7 +606,13 @@ fn left_column(
 }
 
 /// Files (SSH), then Session; for a local shell, Session alone.
-fn right_column(ui: &mut egui::Ui, ed: &mut Editor, width: f32, theme: &Theme) {
+fn right_column(
+    ui: &mut egui::Ui,
+    ed: &mut Editor,
+    problems: &[(Field, String)],
+    width: f32,
+    theme: &Theme,
+) {
     if ed.draft.kind == BookmarkKind::Ssh {
         dialog::section(ui, "Files", theme);
         dialog::labeled(ui, "File transfer", theme, |ui| {
@@ -610,6 +639,37 @@ fn right_column(ui: &mut egui::Ui, ed: &mut Editor, width: f32, theme: &Theme) {
         ui.add_space(8.0);
     }
     session(ui, ed, width, theme);
+    if ed.draft.kind == BookmarkKind::Ssh {
+        ui.add_space(8.0);
+        forwards(ui, ed, problems, width, theme);
+    }
+}
+
+/// SSH port forwards, one per line, started with the session (T11.1).
+fn forwards(
+    ui: &mut egui::Ui,
+    ed: &mut Editor,
+    problems: &[(Field, String)],
+    width: f32,
+    theme: &Theme,
+) {
+    dialog::section(ui, "Port forwards", theme);
+    dialog::labeled(ui, "One per line", theme, |ui| {
+        ui.add(
+            egui::TextEdit::multiline(&mut ed.forwards)
+                .desired_rows(3)
+                .desired_width(width)
+                .font(egui::TextStyle::Monospace)
+                .hint_text("8080:localhost:80\nR 2222:localhost:22\nD 1080"),
+        );
+    });
+    dialog::note(
+        ui,
+        "L port:host:hostport (local, the default), R port:host:hostport (remote), \
+         D port (SOCKS5 proxy). They start with the session; see … → Tunnels.",
+        theme,
+    );
+    field_error(ui, ed, problems, Field::Forwards, theme);
 }
 
 /// How the session runs: tmux/screen and reconnecting, or a local shell's start folder.
@@ -1038,6 +1098,25 @@ mod tests {
         let mut file_key = full_ssh();
         file_key.key = Some(r"C:\keys\id_ed25519".into());
         assert_eq!(Editor::edit(&file_key).bookmark(), file_key);
+        // Port forwards: one per line, blank lines and spaces dropped, SSH only (T11.1).
+        let mut forwarding = full_ssh();
+        forwarding.forwards = vec!["L 8080:localhost:80".into(), "D 1080".into()];
+        let mut ed = Editor::edit(&forwarding);
+        assert_eq!(ed.forwards, "L 8080:localhost:80\nD 1080");
+        ed.forwards = "  L 8080:localhost:80 \n\n D 1080\n".into();
+        assert_eq!(ed.bookmark(), forwarding);
+        assert!(ed.problems().is_empty());
+        ed.forwards = "L 8080:localhost:80\nnonsense".into();
+        let problems = ed.problems();
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].0, Field::Forwards);
+        assert!(
+            problems[0].1.starts_with("\"nonsense\": "),
+            "{}",
+            problems[0].1
+        );
+        ed.draft.kind = BookmarkKind::Telnet;
+        assert!(ed.bookmark().forwards.is_empty() && ed.problems().is_empty());
     }
 
     #[test]

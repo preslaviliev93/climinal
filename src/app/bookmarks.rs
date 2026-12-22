@@ -456,7 +456,22 @@ impl App {
                 let remote_session = b
                     .persistent_shell
                     .then(|| self.remote_session_for(&b.id, at));
-                self.open_ssh(ctx, target, auth, at, b.auto_reconnect, remote_session);
+                let (forwards, bad) = crate::transport::forward::Forward::parse_lines(&b.forwards);
+                if let Some((line, why)) = bad.first() {
+                    self.notify(
+                        ctx,
+                        format!("Port forward {line:?} of {} skipped: {why}", b.name),
+                    );
+                }
+                self.open_ssh(
+                    ctx,
+                    target,
+                    auth,
+                    at,
+                    b.auto_reconnect,
+                    remote_session,
+                    forwards,
+                );
             }
             BookmarkKind::Telnet => {
                 let target = TelnetTarget {

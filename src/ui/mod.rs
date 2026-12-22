@@ -24,4 +24,5 @@ pub mod tabs;
 pub mod theme;
 pub mod titlebar;
 pub mod transfers;
+pub mod tunnels;
 pub mod vault_dialog;
