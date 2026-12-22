@@ -1031,6 +1031,13 @@ impl App {
                 if std::mem::take(&mut session.bell) && Some(i) != active {
                     tab.bell = true;
                 }
+                let seq = session.output_seq();
+                if seq != pane.seen_output {
+                    pane.seen_output = seq;
+                    if Some(i) != active {
+                        tab.activity = true;
+                    }
+                }
                 if let Some(text) = session.clipboard_request.take() {
                     ctx.copy_text(text);
                 }
@@ -1051,6 +1058,7 @@ impl App {
         }
         if let Some(tab) = self.workspace.active_mut() {
             tab.bell = false;
+            tab.activity = false;
         }
         for (tab, pane, why) in to_sleep {
             self.put_to_sleep(tab, pane, why);
@@ -1145,6 +1153,7 @@ impl App {
                         title: t.title(),
                         unencrypted: matches!(p.origin, Origin::Telnet(_)),
                         bell: t.bell,
+                        activity: t.activity,
                         state: t.state(),
                     }
                 })

@@ -1,7 +1,7 @@
 //! The emulator side of a session: alacritty's `Term` + VT parser, fed by a transport.
 //! See docs/ARCHITECTURE.md → "EventProxy" and "Core abstraction".
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -149,11 +149,14 @@ pub struct OutputSink {
     osc7: Mutex<super::osc7::Osc7Scanner>,
     /// When output last arrived.
     last_output: Mutex<Option<Instant>>,
+    /// Goes up with every piece of output: the UI tells new output from old by it.
+    output_seq: AtomicU64,
 }
 
 impl Sink for OutputSink {
     fn feed(&self, data: &[u8]) {
         *self.last_output.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        self.output_seq.fetch_add(1, Ordering::Relaxed);
         let cwd = self
             .osc7
             .lock()
@@ -198,6 +201,11 @@ impl OutputSink {
     /// When output last arrived (`None`: never).
     pub fn last_output(&self) -> Option<Instant> {
         *self.last_output.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How many pieces of output arrived so far.
+    pub fn output_seq(&self) -> u64 {
+        self.output_seq.load(Ordering::Relaxed)
     }
 
     /// Queues an event for the UI thread and wakes it.
@@ -279,6 +287,7 @@ impl Emulator {
             repaint: opts.repaint,
             osc7: Mutex::default(),
             last_output: Mutex::default(),
+            output_seq: AtomicU64::new(0),
         });
         Self {
             term,

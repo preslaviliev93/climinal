@@ -74,6 +74,8 @@ pub struct Pane {
     /// (password, host key) puts the pane back to sleep instead of popping up. Cleared once the
     /// session runs.
     pub unattended: bool,
+    /// The session's `output_seq` the tab bar last saw (an activity dot marks newer output).
+    pub seen_output: u64,
 }
 
 impl Pane {
@@ -89,6 +91,7 @@ impl Pane {
             hooked: 0,
             dormant: None,
             unattended: false,
+            seen_output: 0,
         }
     }
 
@@ -118,6 +121,8 @@ pub struct Tab<P = Pane> {
     pub custom_title: Option<String>,
     /// A program rang the bell while the tab was in the background.
     pub bell: bool,
+    /// A pane printed output while the tab was in the background.
+    pub activity: bool,
 }
 
 impl<P> Tab<P> {
@@ -131,6 +136,7 @@ impl<P> Tab<P> {
             panes,
             custom_title: None,
             bell: false,
+            activity: false,
         }
     }
 

@@ -448,6 +448,11 @@ impl Session {
         self.sink.last_output().map(|t| t.elapsed())
     }
 
+    /// How many pieces of output arrived so far (see [`OutputSink::output_seq`]).
+    pub fn output_seq(&self) -> u64 {
+        self.sink.output_seq()
+    }
+
     /// SSH: the logged-in connection (for the file panel's SFTP channel).
     pub fn ssh_connection(&self) -> Option<crate::transport::ssh::Connection> {
         self.transport.ssh_connection()

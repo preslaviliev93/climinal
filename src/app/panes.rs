@@ -254,6 +254,7 @@ impl App {
                     Some(icon_set::Drawn::Image(tex)) => (pane.icon, Some(tex)),
                     None => (pane.icon, None),
                 };
+                let place = pane_place(pane);
                 let view = HeaderView {
                     icon,
                     icon_color: bookmark
@@ -261,6 +262,7 @@ impl App {
                         .and_then(icon_set::parse_color),
                     image,
                     title: pane.title(),
+                    place: place.as_deref(),
                     focused: pid == focus,
                     zoomed,
                     can_zoom: many,
@@ -492,5 +494,21 @@ impl App {
                 }
             }
         }
+    }
+}
+
+/// Where a pane is, for its header: `user@host[:port]` for SSH, `host[:port]` for Telnet, the
+/// folder a local shell reported (OSC 7) or was started in.
+pub(super) fn pane_place(pane: &Pane) -> Option<String> {
+    match &pane.origin {
+        Origin::Ssh(t) if t.port == 22 => Some(format!("{}@{}", t.user, t.host)),
+        Origin::Ssh(t) => Some(format!("{}@{}:{}", t.user, t.host, t.port)),
+        Origin::Telnet(t) if t.port == 23 => Some(t.host.clone()),
+        Origin::Telnet(t) => Some(format!("{}:{}", t.host, t.port)),
+        Origin::Local(profile) => pane
+            .session
+            .cwd
+            .clone()
+            .or_else(|| profile.cmd.cwd.as_ref().map(|c| c.display().to_string())),
     }
 }

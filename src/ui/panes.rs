@@ -24,6 +24,9 @@ pub struct HeaderView<'a> {
     pub icon_color: Option<Color32>,
     pub image: Option<egui::TextureId>,
     pub title: &'a str,
+    /// Where the pane is: `user@host` for a remote one, the folder (OSC 7, else the start
+    /// folder) for a local one. Shown after the title when it says something more.
+    pub place: Option<&'a str>,
     /// The pane has the keyboard.
     pub focused: bool,
     /// The pane is shown alone (zoomed).
@@ -222,11 +225,37 @@ pub fn header(
             )
         })
     });
+    let title_w = galley.size().x;
     ui.painter_at(title_rect).galley(
         Pos2::new(title_rect.left(), rect.center().y - galley.size().y / 2.0),
         galley,
         text_color,
     );
+    // Where it is, after the title, when that says something the title doesn't.
+    let place_x = title_rect.left() + title_w + 8.0;
+    if let Some(place) = view.place.filter(|p| !p.is_empty() && *p != view.title)
+        && title_rect.right() - place_x > 40.0
+    {
+        let place_rect = Rect::from_min_max(
+            Pos2::new(place_x, rect.top()),
+            Pos2::new(title_rect.right(), rect.bottom()),
+        );
+        let galley = ui.fonts_mut(|f| {
+            f.layout_job(egui::text::LayoutJob {
+                wrap: egui::text::TextWrapping::truncate_at_width(place_rect.width()),
+                ..egui::text::LayoutJob::simple_singleline(
+                    place.to_owned(),
+                    theme.small_font(),
+                    theme.text_faint.color(),
+                )
+            })
+        });
+        ui.painter_at(place_rect).galley(
+            Pos2::new(place_rect.left(), rect.center().y - galley.size().y / 2.0),
+            galley,
+            theme.text_faint.color(),
+        );
+    }
     action
 }
 
@@ -436,6 +465,7 @@ mod tests {
             icon_color: None,
             image: None,
             title: "a long title that does not fit in the header at all, not even close",
+            place: None,
             focused: false,
             zoomed: false,
             can_zoom: true,
@@ -680,5 +710,62 @@ mod tests {
         assert!(third.0.cols < second.0.cols, "left column narrower");
         assert!(third.1.cols > second.1.cols, "right column wider");
         assert_eq!(third.2.rows, second.2.rows, "rows unchanged");
+    }
+    #[test]
+    fn the_header_says_where_the_pane_is_unless_the_title_already_does() {
+        let ctx = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::default();
+        egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+        ctx.set_fonts(fonts);
+        let theme = Theme::glass_dark();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, HEADER_H));
+        let pane = Panes::new('a').focus();
+        let texts = |title: &str, place: Option<&str>| -> Vec<String> {
+            let view = HeaderView {
+                icon: icons::TERMINAL,
+                icon_color: None,
+                image: None,
+                title,
+                place,
+                focused: true,
+                zoomed: false,
+                can_zoom: false,
+                receives: None,
+                unencrypted: false,
+                state: TabState::Running,
+            };
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                header(ui, pane, rect, &view, &theme);
+            });
+            out.textures_delta.clear();
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let t = texts("web-1", Some("deploy@10.0.0.5"));
+        assert!(t.contains(&"web-1".to_owned()), "{t:?}");
+        assert!(t.contains(&"deploy@10.0.0.5".to_owned()), "{t:?}");
+        let t = texts("deploy@10.0.0.5", Some("deploy@10.0.0.5"));
+        assert_eq!(
+            t.iter().filter(|s| *s == "deploy@10.0.0.5").count(),
+            1,
+            "{t:?}"
+        );
+        let t = texts("PowerShell", Some(r"C:\work"));
+        assert!(t.contains(&r"C:\work".to_owned()), "{t:?}");
+        let t = texts("PowerShell", None);
+        assert_eq!(
+            t.iter().filter(|s| s.chars().count() > 1).count(),
+            1,
+            "only the title (the rest are glyphs): {t:?}"
+        );
     }
 }

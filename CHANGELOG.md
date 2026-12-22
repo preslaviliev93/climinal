@@ -8,8 +8,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 - A start page in the terminal area while no tab is open (T10.7): quick connect, a button per local shell, the favourite bookmarks and the recent connections, each a click from a session. "Add to favourites" sits in a bookmark's right-click menu; the recent list (`recent.toml`, newest first, twelve entries, never a password) survives a restart. A new "Begin on the start page" setting (Sessions) starts there instead of in the default shell when there is nothing to reopen.
+- Pane headers say where the pane is after its title: `user@host` for SSH, the host for Telnet, the folder a local shell reported (OSC 7) or was started in (T10.4).
+- A dot after a tab's title when one of its panes printed output while the tab was in the background; it clears when the tab is shown. The bell mark keeps precedence (T10.4).
 
 ### Changed
+- The active tab's accent mark runs the tab's full width (T10.4).
+
 - New screenshots in the README and the Microsoft Store listing, showing the 1.1.0 look: the Aurora dark and light themes with split panes, and the redesigned bookmark editor (T10.9).
 
 ## [1.1.0] - 2026-12-15

@@ -24,6 +24,9 @@ const PLUS_W: f32 = 30.0;
 const CARET_W: f32 = 18.0;
 const ARROW_W: f32 = 20.0;
 const HOVER_ANIM_SECS: f32 = 0.12;
+/// The activity dot: its radius and the gap after the title.
+pub const ACTIVITY_R: f32 = 2.5;
+const ACTIVITY_GAP: f32 = 8.0;
 /// The tooltip line of an unencrypted (Telnet) tab.
 pub const UNENCRYPTED: &str =
     "Not encrypted (Telnet): anyone on the network can read what you type, passwords included.";
@@ -41,6 +44,8 @@ pub struct TabView<'a> {
     /// The connection is not encrypted (Telnet): a warning badge on the icon.
     pub unencrypted: bool,
     pub bell: bool,
+    /// A pane printed output while the tab was in the background: a dot after the title.
+    pub activity: bool,
     pub state: TabState,
 }
 
@@ -440,9 +445,11 @@ fn paint_tab(
         );
     }
     if look.active {
+        // The accent mark runs the tab's full width, inside its rounded corners.
+        let inset = f32::from(theme.radius_widget);
         let underline = Rect::from_center_size(
             Pos2::new(r.center().x, r.bottom() - 2.0),
-            Vec2::new(r.width() * 0.4, 2.0),
+            Vec2::new((r.width() - 2.0 * inset).max(0.0), 2.0),
         );
         p.rect_filled(underline, 1.0, theme.accent.color());
     }
@@ -543,11 +550,19 @@ fn paint_tab(
             overflow_character: Some('…'),
         };
         let galley = ui.fonts_mut(|f| f.layout_job(job));
+        let title_w = galley.size().x;
         p.galley(
             Pos2::new(r.left() + 34.0, r.center().y - galley.size().y / 2.0),
             galley,
             text_color,
         );
+        if tab.activity && !tab.bell {
+            // New output while the tab was in the background.
+            let x = r.left() + 34.0 + title_w + ACTIVITY_GAP;
+            if x + ACTIVITY_R < r.right() - right + 6.0 {
+                p.circle_filled(Pos2::new(x, r.center().y), ACTIVITY_R, theme.accent_fg());
+            }
+        }
     }
 
     if look.show_close {
@@ -666,6 +681,7 @@ mod tests {
                 title: t,
                 unencrypted: false,
                 bell: false,
+                activity: false,
                 state: TabState::Running,
             })
             .collect()
@@ -919,6 +935,7 @@ mod tests {
                         title: t.title(),
                         unencrypted: false,
                         bell: t.bell,
+                        activity: t.activity,
                         state: t.state(),
                     })
                     .collect();
@@ -950,5 +967,84 @@ mod tests {
         let worst = *times.last().unwrap();
         println!("switching between 12 tabs: median {median:?}, worst {worst:?} per frame");
         assert!(worst < Duration::from_millis(16), "worst {worst:?}");
+    }
+    /// Every shape a frame paints, flattened.
+    fn shapes(h: &Harness, tabs: &[TabView<'_>], active: usize) -> Vec<egui::Shape> {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(2000.0, 300.0))),
+            ..Default::default()
+        };
+        let mut out = h.ctx.run_ui(input, |ui| {
+            show(ui, h.rect, tabs, Some(active), Some(&[]), &h.theme);
+        });
+        out.textures_delta.clear();
+        fn walk(shape: egui::Shape, flat: &mut Vec<egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(v) => v.into_iter().for_each(|s| walk(s, flat)),
+                s => flat.push(s),
+            }
+        }
+        let mut flat = Vec::new();
+        out.shapes
+            .into_iter()
+            .for_each(|c| walk(c.shape, &mut flat));
+        flat
+    }
+
+    #[test]
+    fn the_active_mark_spans_the_tab_and_new_output_shows_a_dot() {
+        let h = Harness::new(800.0);
+        let titles = ["one".to_owned(), "two".to_owned()];
+        let mut tabs = views(&titles);
+        let painted = shapes(&h, &tabs, 0);
+        let accent = h.theme.accent.color();
+        let marks: Vec<Rect> = painted
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Rect(r) if r.fill == accent && r.rect.height() <= 2.0 => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(marks.len(), 1, "one mark, under the active tab");
+        let tab = painted
+            .iter()
+            .find_map(|s| match s {
+                egui::Shape::Rect(r) if r.fill == h.theme.widget_hover.color() => Some(r.rect),
+                _ => None,
+            })
+            .expect("the active tab's fill");
+        let inset = f32::from(h.theme.radius_widget);
+        assert!(
+            (marks[0].width() - (tab.width() - 2.0 * inset)).abs() < 0.5,
+            "mark {:?} under tab {tab:?}",
+            marks[0]
+        );
+        assert!(
+            (marks[0].center().x - tab.center().x).abs() < 0.5,
+            "centred"
+        );
+
+        let dots = |painted: &[egui::Shape]| {
+            painted
+                .iter()
+                .filter(|s| {
+                    matches!(s, egui::Shape::Circle(c)
+                        if c.radius == ACTIVITY_R && c.fill == h.theme.accent_fg())
+                })
+                .count()
+        };
+        assert_eq!(dots(&painted), 0);
+        tabs[1].activity = true;
+        assert_eq!(
+            dots(&shapes(&h, &tabs, 0)),
+            1,
+            "new output in a background tab"
+        );
+        tabs[1].bell = true;
+        assert_eq!(
+            dots(&shapes(&h, &tabs, 0)),
+            0,
+            "the bell says more than the dot"
+        );
     }
 }
